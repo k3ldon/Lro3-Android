@@ -1,0 +1,120 @@
+name: Build Android APK (GameCI)
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'App version (e.g. 1.0.0)'
+        required: true
+        default: '1.0.0'
+      server_url:
+        description: 'RO3Emu Server URL'
+        required: true
+        default: 'https://ro3.lagnarok.online'
+      release_build:
+        description: 'Build Release APK (signed)'
+        type: boolean
+        default: false
+  push:
+    branches:
+      - main
+    paths:
+      - 'unity-template/**'
+      - 'hooks/**'
+      - 'tools/**'
+      - '.github/workflows/build-apk.yml'
+    tags:
+      - 'v*'
+
+jobs:
+  build-natives:
+    name: Compile ARM64 Native Bridges
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Android NDK
+        run: |
+          echo "ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> $GITHUB_ENV
+          echo "CC=$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang" >> $GITHUB_ENV
+
+      - name: Compile libfsni.so
+        run: |
+          mkdir -p build/libs/arm64-v8a
+          $CC -O3 -fPIC -shared native/fsni/fsni.c -llog -o build/libs/arm64-v8a/libfsni.so
+          ls -lh build/libs/arm64-v8a/
+
+      - name: Compile ro3_chunk.o
+        run: |
+          $CC -O3 -fPIC -c xlua/ro3_chunk.c -o build/libs/arm64-v8a/ro3_chunk.o
+
+      - name: Upload Native Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-arm64
+          path: build/libs/arm64-v8a/
+          retention-days: 1
+
+  build-apk:
+    name: Unity GameCI Build APK
+    needs: build-natives
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          lfs: true
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Download Native Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: native-arm64
+          path: unity-template/Assets/Plugins/Android/libs/arm64-v8a/
+
+      - name: Cache Unity Library
+        uses: actions/cache@v4
+        with:
+          path: Ro3Android/Library
+          key: Library-Android-${{ hashFiles('unity-template/**', 'hooks/**') }}
+          restore-keys: |
+            Library-Android-
+
+      - name: Unity Builder (GameCI)
+        uses: game-ci/unity-builder@v4
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        with:
+          targetPlatform: Android
+          unityVersion: 2022.3.62f3
+          projectPath: unity-template
+          buildName: Lro3-Android
+          androidAppBundle: false
+          androidTargetSdkVersion: AndroidApiLevel34
+          androidKeystoreName: ${{ secrets.ANDROID_KEYSTORE_NAME }}
+          androidKeystoreBase64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          androidKeystorePass: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+          androidKeyaliasName: ${{ secrets.ANDROID_KEYALIAS_NAME }}
+          androidKeyaliasPass: ${{ secrets.ANDROID_KEYALIAS_PASS }}
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Lro3-Android-APK
+          path: build/Android/Lro3-Android.apk
+          retention-days: 14
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: build/Android/Lro3-Android.apk
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
