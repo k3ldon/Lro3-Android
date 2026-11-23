@@ -96,7 +96,10 @@ jobs:
           unityVersion: 2022.3.62f3
           projectPath: unity-template
           buildName: Lro3-Android
-          androidAppBundle: false
+          versioning: None
+          version: ${{ github.event.inputs.version || '1.0.0' }}
+          allowDirtyBuild: true
+          androidExportType: 'androidPackage'
           androidTargetSdkVersion: AndroidApiLevel34
           androidKeystoreName: ${{ secrets.ANDROID_KEYSTORE_NAME }}
           androidKeystoreBase64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
