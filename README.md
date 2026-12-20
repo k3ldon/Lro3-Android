@@ -32,6 +32,9 @@ canal `android_google`). O port:
 
 ## Bloqueios conhecidos
 
+- **CI (`build-apk.yml`) bloqueado (congelado desde 28-Nov).** Faltam os secrets `UNITY_PASSWORD` e `UNITY_SERIAL` no GitHub e a entrada
+  `UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}` no `env:` do job `Unity Builder (GameCI)` — ação manual no repositório.
+
 - **Shaders (o maior).** O build PC só tem shaders D3D11 (DXBC), e o celular precisa de Vulkan ou GLES3.
   - Mapeado (`BundleTool scan`): o VFS tem 627 bundles Unity (224 MB). Os outros ~22.600 arquivos são formato
     próprio da HappyEngine (`HPY`, `RO.V`). **Todos os 453 shaders estão num bundle só**, `b2/b27aef35c2b67c45.bundle`,
