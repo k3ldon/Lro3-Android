@@ -136,8 +136,10 @@ jobs:
           unityVersion: 2022.3.62f3
           projectPath: unity-template
           buildName: Lro3-Android
+          buildMethod: Ro3Android.Editor.BuildAndroid.Build
           versioning: None
           version: ${{ github.event.inputs.version || '1.0.90' }}
+          customParameters: -ro3Version ${{ github.event.inputs.version || '1.0.90' }}
           allowDirtyBuild: true
           androidExportType: ${{ github.event.inputs.release_build && 'androidAppBundle' || 'androidPackage' }}
           androidTargetSdkVersion: AndroidApiLevel34
@@ -156,13 +158,13 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: Lro3-Android-Build
-          path: build/Android/
+          path: out/
           retention-days: 14
 
       - name: Create GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: build/Android/*
+          files: out/*
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
