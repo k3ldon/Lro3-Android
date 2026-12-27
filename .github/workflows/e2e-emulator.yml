@@ -32,6 +32,10 @@ jobs:
       - name: Build Standalone E2E Launcher APK
         run: |
           SDK="$ANDROID_HOME"
+          if [ ! -f "$SDK/platforms/android-34/android.jar" ]; then
+            SDKMAN=$(ls "$SDK/cmdline-tools/"*"/bin/sdkmanager" 2>/dev/null | head -n 1)
+            yes | "$SDKMAN" "platforms;android-34" "build-tools;34.0.0" >/dev/null
+          fi
           BUILD_TOOLS=$(ls -d "$SDK/build-tools/"* | sort -V | tail -n 1)
           PLATFORM="$SDK/platforms/android-34/android.jar"
           mkdir -p e2e-build/gen e2e-build/obj e2e-build/apk/lib/arm64-v8a
