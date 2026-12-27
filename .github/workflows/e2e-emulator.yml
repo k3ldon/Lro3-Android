@@ -17,7 +17,7 @@ permissions:
 jobs:
   e2e-emulator:
     name: Build Standalone Launcher APK & Run E2E on Android Emulator
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - name: Checkout repository
@@ -38,13 +38,13 @@ jobs:
           fi
           BUILD_TOOLS=$(ls -d "$SDK/build-tools/"* | sort -V | tail -n 1)
           PLATFORM="$SDK/platforms/android-34/android.jar"
-          mkdir -p e2e-build/gen e2e-build/obj e2e-build/apk/lib/arm64-v8a
+          mkdir -p e2e-build/gen e2e-build/obj e2e-build/apk/lib/x86_64
 
           NDK_ROOT="${ANDROID_NDK_LATEST_HOME:-$(ls -d "$SDK/ndk/"* | sort -V | tail -n 1)}"
-          NDK_BIN="$NDK_ROOT/toolchains/llvm/prebuilt/darwin-x86_64/bin"
-          "$NDK_BIN/aarch64-linux-android29-clang" -O3 -fPIC -shared native/fsni/fsni.c -llog -o e2e-build/apk/lib/arm64-v8a/libfsni.so
-          "$NDK_BIN/aarch64-linux-android29-clang++" -O3 -fPIC -shared -std=c++17 -Inative/tex -Inative/tex/etcpak \
-            native/tex/ro3_tex.cpp native/tex/etcpak/*.cpp -lm -o e2e-build/apk/lib/arm64-v8a/libro3_tex.so
+          NDK_BIN="$NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          "$NDK_BIN/x86_64-linux-android29-clang" -O3 -fPIC -shared native/fsni/fsni.c -llog -o e2e-build/apk/lib/x86_64/libfsni.so
+          "$NDK_BIN/x86_64-linux-android29-clang++" -O3 -fPIC -shared -std=c++17 -Inative/tex -Inative/tex/etcpak \
+            native/tex/ro3_tex.cpp native/tex/etcpak/*.cpp -lm -o e2e-build/apk/lib/x86_64/libro3_tex.so
 
           cat << 'EOF' > e2e-build/AndroidManifest.xml
           <?xml version="1.0" encoding="utf-8"?>
@@ -83,14 +83,17 @@ jobs:
           "$BUILD_TOOLS/apksigner" sign --ks e2e-build/debug.keystore \
             --ks-pass pass:android --out e2e-build/ro3-e2e.apk e2e-build/aligned.apk
 
-      - name: Run E2E on Android 13 (API 33) ARM64 Emulator
+      - name: Run E2E on Android 10 (API 29) Emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 33
+          api-level: 29
           target: default
-          arch: arm64-v8a
+          arch: x86_64
           profile: pixel_6
-          emulator-options: -no-snapshot-save -no-window -noaudio -no-boot-anim -no-metrics
+          ram-size: 1536M
+          disable-linux-hw-accel: true
+          emulator-boot-timeout: 600
+          emulator-options: -no-snapshot-save -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-metrics
           script: |
             adb install -r e2e-build/ro3-e2e.apk
             adb logcat -c
