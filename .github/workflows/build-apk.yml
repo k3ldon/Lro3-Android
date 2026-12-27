@@ -1,18 +1,18 @@
-name: Build Android APK (GameCI)
+name: Build Android APK / AAB (GameCI)
 
 on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'App version (e.g. 1.0.0)'
+        description: 'App version (e.g. 1.0.90)'
         required: true
-        default: '1.0.0'
+        default: '1.0.90'
       server_url:
         description: 'RO3Emu Server URL'
         required: true
-        default: 'https://ro3.lagnarok.online'
+        default: 'https://lagnarok.online'
       release_build:
-        description: 'Build Release APK (signed)'
+        description: 'Build Release AAB for Google Play (signed)'
         type: boolean
         default: false
   push:
@@ -21,14 +21,31 @@ on:
     paths:
       - 'unity-template/**'
       - 'hooks/**'
+      - 'native/**'
       - 'tools/**'
       - '.github/workflows/build-apk.yml'
     tags:
       - 'v*'
 
 jobs:
+  serverlist-tests:
+    name: Server List Unit Tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Run server selector tests
+        run: dotnet test tools/serverlist-tests/Ro3Android.ServerList.Tests.csproj --logger 'console;verbosity=normal'
+
   build-natives:
-    name: Compile ARM64 Native Bridges
+    name: Compile Native Bridges (ARM64 + x86_64)
+    needs: [ serverlist-tests ]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout code
@@ -36,29 +53,32 @@ jobs:
 
       - name: Setup Android NDK
         run: |
-          echo "ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME" >> $GITHUB_ENV
-          echo "CC=$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android29-clang" >> $GITHUB_ENV
+          echo "NDK_BIN=$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin" >> $GITHUB_ENV
 
-      - name: Compile libfsni.so
+      - name: Compile libfsni.so, ro3_chunk.o, and libro3_tex.so
         run: |
-          mkdir -p build/libs/arm64-v8a
-          $CC -O3 -fPIC -shared native/fsni/fsni.c -llog -o build/libs/arm64-v8a/libfsni.so
-          ls -lh build/libs/arm64-v8a/
-
-      - name: Compile ro3_chunk.o
-        run: |
-          $CC -O3 -fPIC -c xlua/ro3_chunk.c -o build/libs/arm64-v8a/ro3_chunk.o
+          for abi_target in "arm64-v8a:aarch64-linux-android29" "x86_64:x86_64-linux-android29"; do
+            abi="${abi_target%%:*}"
+            target="${abi_target##*:}"
+            out="build/libs/$abi"
+            mkdir -p "$out"
+            "$NDK_BIN/${target}-clang" -O3 -fPIC -shared native/fsni/fsni.c -llog -o "$out/libfsni.so"
+            "$NDK_BIN/${target}-clang" -O3 -fPIC -c xlua/ro3_chunk.c -o "$out/ro3_chunk.o"
+            "$NDK_BIN/${target}-clang++" -O3 -fPIC -shared -std=c++17 -Inative/tex -Inative/tex/etcpak \
+              native/tex/ro3_tex.cpp native/tex/etcpak/*.cpp -lm -o "$out/libro3_tex.so"
+            ls -lh "$out"
+          done
 
       - name: Upload Native Artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: native-arm64
-          path: build/libs/arm64-v8a/
+          name: native-libs
+          path: build/libs/
           retention-days: 1
 
   build-apk:
-    name: Unity GameCI Build APK
-    needs: build-natives
+    name: Unity GameCI Build APK / AAB
+    needs: [ build-natives ]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -74,13 +94,32 @@ jobs:
       - name: Download Native Artifacts
         uses: actions/download-artifact@v4
         with:
-          name: native-arm64
-          path: unity-template/Assets/Plugins/Android/libs/arm64-v8a/
+          name: native-libs
+          path: unity-template/Assets/Plugins/Android/libs/
+
+      - name: Fetch Unity Built-in & TextMeshPro Shaders
+        run: |
+          mkdir -p unity-template/ThirdParty~/builtin_shaders unity-template/ThirdParty~/tmp unity-template/ThirdParty~/tmpess unity-template/ThirdParty~/tmpess-out
+          curl -fsSL "https://download.unity3d.com/download_unity/96770f904ca7/builtin_shaders-2022.3.62f3.zip" -o unity-template/ThirdParty~/builtin_shaders.zip
+          unzip -q -o unity-template/ThirdParty~/builtin_shaders.zip -d unity-template/ThirdParty~/builtin_shaders
+          unzip -q -o unity-template/ThirdParty~/builtin_shaders/build/BuiltinShaders/builtin_shaders.zip -d unity-template/ThirdParty~/builtin_shaders/src
+          curl -fsSL "https://download.packages.unity.com/com.unity.textmeshpro/-/com.unity.textmeshpro-3.0.9.tgz" -o unity-template/ThirdParty~/tmp.tgz
+          tar -xzf unity-template/ThirdParty~/tmp.tgz -C unity-template/ThirdParty~/tmp
+          tar -xzf "unity-template/ThirdParty~/tmp/package/Package Resources/TMP Essential Resources.unitypackage" -C unity-template/ThirdParty~/tmpess
+          for d in unity-template/ThirdParty~/tmpess/*/; do
+            p=$(head -n1 "${d}pathname" 2>/dev/null | tr -d '\r')
+            case "$p" in
+              *.shader|*.cginc|*LiberationSans.ttf)
+                mkdir -p "unity-template/ThirdParty~/tmpess-out/$(dirname "$p")"
+                cp "${d}asset" "unity-template/ThirdParty~/tmpess-out/$p"
+                ;;
+            esac
+          done
 
       - name: Cache Unity Library
         uses: actions/cache@v4
         with:
-          path: Ro3Android/Library
+          path: unity-template/Library
           key: Library-Android-${{ hashFiles('unity-template/**', 'hooks/**') }}
           restore-keys: |
             Library-Android-
@@ -91,15 +130,16 @@ jobs:
           UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
           UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
           UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+          UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}
         with:
           targetPlatform: Android
           unityVersion: 2022.3.62f3
           projectPath: unity-template
           buildName: Lro3-Android
           versioning: None
-          version: ${{ github.event.inputs.version || '1.0.0' }}
+          version: ${{ github.event.inputs.version || '1.0.90' }}
           allowDirtyBuild: true
-          androidExportType: 'androidPackage'
+          androidExportType: ${{ github.event.inputs.release_build && 'androidAppBundle' || 'androidPackage' }}
           androidTargetSdkVersion: AndroidApiLevel34
           androidKeystoreName: ${{ secrets.ANDROID_KEYSTORE_NAME }}
           androidKeystoreBase64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -107,17 +147,22 @@ jobs:
           androidKeyaliasName: ${{ secrets.ANDROID_KEYALIAS_NAME }}
           androidKeyaliasPass: ${{ secrets.ANDROID_KEYALIAS_PASS }}
 
-      - name: Upload APK Artifact
+      - name: Google Play Compliance Check
+        run: |
+          grep -q 'foregroundServiceType="dataSync"' unity-template/Assets/Plugins/Android/Ro3Updater.androidlib/AndroidManifest.xml
+          ! grep -rn 'REQUEST_INSTALL_PACKAGES\|MANAGE_EXTERNAL_STORAGE\|QUERY_ALL_PACKAGES' unity-template/Assets/Plugins/Android/
+
+      - name: Upload Build Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Lro3-Android-APK
-          path: build/Android/Lro3-Android.apk
+          name: Lro3-Android-Build
+          path: build/Android/
           retention-days: 14
 
       - name: Create GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: build/Android/Lro3-Android.apk
+          files: build/Android/*
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

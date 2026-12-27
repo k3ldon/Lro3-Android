@@ -23,5 +23,9 @@ namespace Ro3Android.Hooks
             }
             return _streamingAssets;
         }
+
+        public static string Documents() => Application.persistentDataPath;
+
+        public static string ClientHooksDataPath() => System.IO.Path.Combine(Application.persistentDataPath, "ro3_Data");
     }
 }

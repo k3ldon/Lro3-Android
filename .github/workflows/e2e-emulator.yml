@@ -1,0 +1,135 @@
+name: E2E Android Emulator
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+    paths:
+      - 'unity-template/Assets/Plugins/Android/LauncherActivity.java'
+      - 'unity-template/Assets/Plugins/Android/Ro3Updater.androidlib/**'
+      - 'unity-template/Assets/Shell/Resources/Ro3Servers.json'
+      - '.github/workflows/e2e-emulator.yml'
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  e2e-emulator:
+    name: Build Standalone Launcher APK & Run E2E on Android Emulator
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 17 & Android SDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Build Standalone E2E Launcher APK
+        run: |
+          SDK="$ANDROID_HOME"
+          BUILD_TOOLS=$(ls -d "$SDK/build-tools/"* | sort -V | tail -n 1)
+          PLATFORM="$SDK/platforms/android-34/android.jar"
+          mkdir -p e2e-build/gen e2e-build/obj e2e-build/apk/lib/x86_64
+
+          NDK_BIN="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          "$NDK_BIN/x86_64-linux-android29-clang" -O3 -fPIC -shared native/fsni/fsni.c -llog -o e2e-build/apk/lib/x86_64/libfsni.so
+          "$NDK_BIN/x86_64-linux-android29-clang++" -O3 -fPIC -shared -std=c++17 -Inative/tex -Inative/tex/etcpak \
+            native/tex/ro3_tex.cpp native/tex/etcpak/*.cpp -lm -o e2e-build/apk/lib/x86_64/libro3_tex.so
+
+          cat << 'EOF' > e2e-build/AndroidManifest.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android"
+              package="com.ro3emu.client"
+              android:versionCode="90"
+              android:versionName="1.0.90">
+            <uses-sdk android:minSdkVersion="29" android:targetSdkVersion="34" />
+            <uses-permission android:name="android.permission.INTERNET" />
+            <application android:label="Hero Saga E2E" android:usesCleartextTraffic="true">
+              <activity android:name="com.ro3emu.launcher.LauncherActivity"
+                  android:exported="true"
+                  android:screenOrientation="sensorLandscape"
+                  android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN" />
+                  <category android:name="android.intent.category.LAUNCHER" />
+                </intent-filter>
+              </activity>
+            </application>
+          </manifest>
+          EOF
+
+          "$BUILD_TOOLS/aapt" package -f -m -J e2e-build/gen \
+            -M e2e-build/AndroidManifest.xml -I "$PLATFORM"
+          javac -source 11 -target 11 -classpath "$PLATFORM" -d e2e-build/obj \
+            unity-template/Assets/Plugins/Android/LauncherActivity.java
+          "$BUILD_TOOLS/d8" --lib "$PLATFORM" --output e2e-build/apk \
+            $(find e2e-build/obj -name '*.class')
+          "$BUILD_TOOLS/aapt" package -f -M e2e-build/AndroidManifest.xml -I "$PLATFORM" \
+            -F e2e-build/unaligned.apk e2e-build/apk
+          "$BUILD_TOOLS/zipalign" -f 4 e2e-build/unaligned.apk e2e-build/aligned.apk
+          keytool -genkeypair -v -keystore e2e-build/debug.keystore -alias androiddebugkey \
+            -keyalg RSA -keysize 2048 -validity 10000 -storepass android -keypass android \
+            -dname "CN=Android Debug,O=Android,C=US"
+          "$BUILD_TOOLS/apksigner" sign --ks e2e-build/debug.keystore \
+            --ks-pass pass:android --out e2e-build/ro3-e2e.apk e2e-build/aligned.apk
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run E2E on Android 14 (API 34) Emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          emulator-options: -no-snapshot-save -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: |
+            adb install -r e2e-build/ro3-e2e.apk
+            adb logcat -c
+            adb shell am start -n com.ro3emu.client/com.ro3emu.launcher.LauncherActivity --ez e2eAuto true
+
+            deadline=$((SECONDS + 120))
+            while [ $SECONDS -lt $deadline ]; do
+              adb logcat -d -s Ro3E2E > e2e-logcat.txt
+              if grep -q '\[E2E\] FAIL' e2e-logcat.txt; then
+                cat e2e-logcat.txt
+                exit 1
+              fi
+              if grep -q '\[E2E\] step=ALL-PASS' e2e-logcat.txt; then
+                break
+              fi
+              sleep 2
+            done
+
+            adb exec-out screencap -p > e2e-screen.png || true
+            cat e2e-logcat.txt
+
+            for step in launched ui-labels-verified server-status-verified server-picker-verified \
+                        custom-server-persistence-verified storage-sha256-verified native-libs-loaded \
+                        play-button-verified lang-en lang-pt lang-es news-alert-verified \
+                        verification-verified unity-handoff-verified ALL-PASS; do
+              if ! grep -q "\[E2E\] step=$step" e2e-logcat.txt; then
+                echo "::error::Missing E2E step: $step"
+                exit 1
+              fi
+            done
+            echo "E2E: all 15 assertions green."
+
+      - name: Upload E2E Artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-android-artifacts
+          path: |
+            e2e-logcat.txt
+            e2e-screen.png
+          retention-days: 14

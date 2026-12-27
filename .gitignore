@@ -2,3 +2,6 @@
 /Ro3Android/
 /build/
 /out/
+**/bin/
+**/obj/
+unity-template/Assets/Plugins/Android/libs/

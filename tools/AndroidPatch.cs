@@ -34,6 +34,7 @@ var windowsDll = new Regex(@"^(kernel32|user32|imm32|winmm|advapi32|gdi32|shell3
 
 using var hooks = AssemblyDefinition.ReadAssembly(hooksPath);
 var streamingAssets = hooks.MainModule.GetType("Ro3Android.Hooks.Paths").Methods.Single(m => m.Name == "StreamingAssets");
+var clientHooksDataPath = hooks.MainModule.GetType("Ro3Android.Hooks.Paths").Methods.Single(m => m.Name == "ClientHooksDataPath");
 var bundleHooks = hooks.MainModule.GetType("Ro3Android.Hooks.Bundles").Methods.Where(m => m.Name.StartsWith("LoadFromFile")).ToList();
 var shaderFind = hooks.MainModule.GetType("Ro3Android.Hooks.Shaders").Methods.Single(m => m.Name == "Find");
 var materialCreate = hooks.MainModule.GetType("Ro3Android.Hooks.Materials").Methods.Single(m => m.Name == "Create");
@@ -44,6 +45,23 @@ var fixLoaded = hooks.MainModule.GetType("Ro3Android.Hooks.Materials").Methods.S
 var fixInstance = hooks.MainModule.GetType("Ro3Android.Hooks.Materials").Methods.Single(m => m.Name == "FixInstance");
 var luaOverride = hooks.MainModule.GetType("Ro3Android.Hooks.Lua").Methods.Single(m => m.Name == "OverridePath");
 var luaOverrideBytes = hooks.MainModule.GetType("Ro3Android.Hooks.Lua").Methods.Single(m => m.Name == "OverrideBytes");
+var texturesType = hooks.MainModule.GetType("Ro3Android.Hooks.Textures");
+var getTerrainAtlasFmt = texturesType.Methods.Single(m => m.Name == "GetTerrainAtlasFormat");
+var getSafeLmFmt = texturesType.Methods.Single(m => m.Name == "GetSafeLightmapFormat");
+var tryCopyLmPage = texturesType.Methods.Single(m => m.Name == "TryCopyLightmapPageRgba32");
+var authType = hooks.MainModule.GetType("Ro3Android.Hooks.Auth");
+var getGatePem = authType.Methods.Single(m => m.Name == "GetGatePublicKeyPem");
+var authStart2 = authType.Methods.Single(m => m.Name == "StartSdkLogin" && m.Parameters[3].ParameterType.FullName.Contains("System.Action`2"));
+var authStart3 = authType.Methods.Single(m => m.Name == "StartSdkLogin" && m.Parameters[3].ParameterType.FullName.Contains("System.Action`3"));
+var serversType = hooks.MainModule.GetType("Ro3Android.Hooks.Servers");
+var srvGetWebBase = serversType.Methods.Single(m => m.Name == "GetWebBase");
+var srvGetServerListUrls = serversType.Methods.Single(m => m.Name == "GetServerListUrls");
+var srvIsAllowedHttpGet = serversType.Methods.Single(m => m.Name == "IsAllowedHttpGet");
+var srvIsAllowedRedemptionPost = serversType.Methods.Single(m => m.Name == "IsAllowedRedemptionPost");
+var srvResolveMicroGates = serversType.Methods.Single(m => m.Name == "ResolveMicroGates");
+var srvResolveGameGates = serversType.Methods.Single(m => m.Name == "ResolveGameGates");
+var srvResolveIpAddress = serversType.Methods.Single(m => m.Name == "ResolveIpAddress");
+var logsOnce = hooks.MainModule.GetType("Ro3Android.Hooks.Logs").Methods.Single(m => m.Name == "Once");
 
 // The resolver keeps every DLL it opens locked, so the rewritten ones are kept in memory and written at the end.
 var resolver = new DefaultAssemblyResolver();
@@ -191,6 +209,247 @@ foreach (var file in Directory.GetFiles(managed, "*.dll").OrderBy(f => f))
                     bundleLoads++;
                 }
             }
+            if (type.FullName == "HappyEngine.TerrainColliderBake.ColliderBaker" && method.Name == "SetBakeMode" && method.HasBody)
+            {
+                var il = method.Body.GetILProcessor();
+                var first = method.Body.Instructions[0];
+                il.InsertBefore(first, il.Create(OpCodes.Ldc_I4_0));
+                il.InsertBefore(first, il.Create(OpCodes.Starg_S, method.Parameters[0]));
+                platformChecks++;
+            }
+
+            if (type.FullName == "HappyEngine.TerrainColliderBake.ColliderBaker" && method.Name == "CreateBakeStrategy" && method.HasBody)
+            {
+                var insns = method.Body.Instructions;
+                for (int i = 0; i + 2 < insns.Count; i++)
+                {
+                    if (insns[i].OpCode == OpCodes.Ldfld && insns[i].Operand is FieldReference fr && fr.Name == "_bakeMode" &&
+                        insns[i + 1].OpCode == OpCodes.Ldc_I4_1 &&
+                        insns[i + 2].OpCode == OpCodes.Bne_Un_S)
+                    {
+                        insns[i + 1].OpCode = OpCodes.Ldc_I4_M1;
+                        platformChecks++;
+                        break;
+                    }
+                }
+            }
+
+            if (type.FullName == "HappyEngine.GPUDrivenTerrain.GPUDrivenTerrainSetterController" && method.Name == "SetAtlas" && method.HasBody)
+            {
+                var atlasMipmapsField = type.Fields.Single(f => f.Name == "atlasMipmaps");
+                var hit = method.Body.Instructions.FirstOrDefault(ins =>
+                    ins.OpCode == OpCodes.Ldc_I4_S && Convert.ToInt32(ins.Operand) == 12);
+                if (hit != null)
+                {
+                    hit.OpCode = OpCodes.Ldarg_0;
+                    hit.Operand = null;
+                    var il = method.Body.GetILProcessor();
+                    il.InsertAfter(hit, il.Create(OpCodes.Call, asm.MainModule.ImportReference(getTerrainAtlasFmt)));
+                    il.InsertAfter(hit, il.Create(OpCodes.Ldfld, atlasMipmapsField));
+                    platformChecks++;
+                }
+            }
+
+            if (type.FullName == "HappyEngine.WorldStream.WorldStreamTool.TerrainLightmapVTLoader" && method.Name == "AllocateNewTexture" && method.HasBody)
+            {
+                var ldfldFmt = method.Body.Instructions.FirstOrDefault(ins =>
+                    ins.OpCode == OpCodes.Ldfld && ins.Operand is FieldReference fr && fr.Name == "textureFormat");
+                if (ldfldFmt != null)
+                {
+                    var il = method.Body.GetILProcessor();
+                    il.InsertAfter(ldfldFmt, il.Create(OpCodes.Call, asm.MainModule.ImportReference(getSafeLmFmt)));
+                    platformChecks++;
+                }
+            }
+
+            if (type.FullName == "HappyEngine.WorldStream.WorldStreamTool.TerrainRenderTextureUpdater" && method.Name == "CopyPageDataToHandle" && method.HasBody)
+            {
+                var hdrField = type.Fields.Single(f => f.Name == "m_Header");
+                var pageInfoField = type.Fields.Single(f => f.Name == "m_PageInfo");
+                var hdrType = hdrField.FieldType.Resolve();
+                var pageType = pageInfoField.FieldType.Resolve();
+                var fTexFmt = hdrType.Fields.Single(f => f.Name == "textureFormat");
+                var fBlockW = hdrType.Fields.Single(f => f.Name == "blockWidth");
+                var fBlockH = hdrType.Fields.Single(f => f.Name == "blockHeight");
+                var fBlockSz = hdrType.Fields.Single(f => f.Name == "blockSizeBytes");
+                var fPageBlockY = pageType.Fields.Single(f => f.Name == "pageBlockCountY");
+                var first = method.Body.Instructions[0];
+                var il = method.Body.GetILProcessor();
+                il.InsertBefore(first, il.Create(OpCodes.Ldarg_1));
+                il.InsertBefore(first, il.Create(OpCodes.Ldarg_2));
+                il.InsertBefore(first, il.Create(OpCodes.Ldarg_3));
+                il.InsertBefore(first, il.Create(OpCodes.Ldarg_S, method.Parameters[3]));
+                il.InsertBefore(first, il.Create(OpCodes.Ldarg_S, method.Parameters[4]));
+                il.InsertBefore(first, il.Create(OpCodes.Ldarg_S, method.Parameters[5]));
+                il.InsertBefore(first, il.Create(OpCodes.Ldarg_0));
+                il.InsertBefore(first, il.Create(OpCodes.Ldfld, hdrField));
+                il.InsertBefore(first, il.Create(OpCodes.Ldfld, fTexFmt));
+                il.InsertBefore(first, il.Create(OpCodes.Ldarg_0));
+                il.InsertBefore(first, il.Create(OpCodes.Ldfld, hdrField));
+                il.InsertBefore(first, il.Create(OpCodes.Ldfld, fBlockW));
+                il.InsertBefore(first, il.Create(OpCodes.Ldarg_0));
+                il.InsertBefore(first, il.Create(OpCodes.Ldfld, hdrField));
+                il.InsertBefore(first, il.Create(OpCodes.Ldfld, fBlockH));
+                il.InsertBefore(first, il.Create(OpCodes.Ldarg_0));
+                il.InsertBefore(first, il.Create(OpCodes.Ldfld, hdrField));
+                il.InsertBefore(first, il.Create(OpCodes.Ldfld, fBlockSz));
+                il.InsertBefore(first, il.Create(OpCodes.Ldarg_0));
+                il.InsertBefore(first, il.Create(OpCodes.Ldflda, pageInfoField));
+                il.InsertBefore(first, il.Create(OpCodes.Ldfld, fPageBlockY));
+                il.InsertBefore(first, il.Create(OpCodes.Call, asm.MainModule.ImportReference(tryCopyLmPage)));
+                il.InsertBefore(first, il.Create(OpCodes.Brfalse_S, first));
+                il.InsertBefore(first, il.Create(OpCodes.Ret));
+                platformChecks++;
+            }
+
+            if (type.FullName == "Phonest.Common.Utils" && method.Name == "GenEncryptKeyFromToken" && method.HasBody)
+            {
+                foreach (var ins in method.Body.Instructions)
+                {
+                    if (ins.OpCode == OpCodes.Ldstr && ins.Operand is string s && s.Contains("BEGIN RSA PUBLIC KEY"))
+                    {
+                        ins.OpCode = OpCodes.Call;
+                        ins.Operand = asm.MainModule.ImportReference(getGatePem);
+                        platformChecks++;
+                    }
+                }
+            }
+
+            if (type.FullName == "HttpNetworkManager" && (method.Name == "Obf_Hcd" || method.Name == "Obf_icd") && method.HasBody)
+            {
+                var authTarget = method.Name == "Obf_Hcd" ? authStart2 : authStart3;
+                ReplaceMethodBody(method, il =>
+                {
+                    il.Append(il.Create(OpCodes.Ldarg_0));
+                    il.Append(il.Create(OpCodes.Ldarg_1));
+                    il.Append(il.Create(OpCodes.Ldarg_2));
+                    il.Append(il.Create(OpCodes.Ldarg_3));
+                    il.Append(il.Create(OpCodes.Call, asm.MainModule.ImportReference(authTarget)));
+                    il.Append(il.Create(OpCodes.Ret));
+                });
+                platformChecks++;
+            }
+
+            if (type.FullName == "Script.CSharp.SDK.MetaSDKUtil" && method.Name == "Obf_yfA" && method.HasBody)
+            {
+                ReplaceMethodBody(method, il =>
+                {
+                    il.Append(il.Create(OpCodes.Call, asm.MainModule.ImportReference(srvGetServerListUrls)));
+                    il.Append(il.Create(OpCodes.Ret));
+                });
+                platformChecks++;
+            }
+
+            if (type.FullName == "GMT.GMTManager" && method.HasBody)
+            {
+                foreach (var ins in method.Body.Instructions)
+                {
+                    if (ins.OpCode == OpCodes.Ldstr && ins.Operand is string s && s == "https://lagnarok.online")
+                    {
+                        ins.OpCode = OpCodes.Call;
+                        ins.Operand = asm.MainModule.ImportReference(srvGetWebBase);
+                        platformChecks++;
+                    }
+                }
+            }
+
+            if (type.FullName == "Obf_dI" && method.HasBody)
+            {
+                if (method.Name == "Obf_wcd" && method.Parameters.Count == 1
+                    && !method.Body.Instructions.Any(i => i.Operand is MethodReference mr && mr.Name == "IsAllowedHttpGet"))
+                {
+                    method.Body.SimplifyMacros();
+                    var il = method.Body.GetILProcessor();
+                    var first = method.Body.Instructions[0];
+                    il.InsertBefore(first, il.Create(OpCodes.Ldarg, method.Parameters[0]));
+                    il.InsertBefore(first, il.Create(OpCodes.Call, asm.MainModule.ImportReference(srvIsAllowedHttpGet)));
+                    il.InsertBefore(first, il.Create(OpCodes.Brfalse, first));
+                    il.InsertBefore(first, il.Create(OpCodes.Ldc_I4_1));
+                    il.InsertBefore(first, il.Create(OpCodes.Ret));
+                    method.Body.OptimizeMacros();
+                    platformChecks++;
+                }
+                else if (method.Name == "RecoveryRedemption_IsAllowedPost" && method.Parameters.Count == 1)
+                {
+                    ReplaceMethodBody(method, il =>
+                    {
+                        il.Append(il.Create(OpCodes.Ldarg, method.Parameters[0]));
+                        il.Append(il.Create(OpCodes.Call, asm.MainModule.ImportReference(srvIsAllowedRedemptionPost)));
+                        il.Append(il.Create(OpCodes.Ret));
+                    });
+                    platformChecks++;
+                }
+            }
+
+            if ((type.FullName == "Obf_DI" && method.Name == "Obf_YKD" ||
+                 type.FullName.StartsWith("Phonest.Core.Platform.KcpClient/<ConnectAsync>d__", StringComparison.Ordinal) && method.Name == "MoveNext") && method.HasBody)
+            {
+                foreach (var ins in method.Body.Instructions)
+                {
+                    if ((ins.OpCode == OpCodes.Call || ins.OpCode == OpCodes.Callvirt)
+                        && ins.Operand is MethodReference mr
+                        && mr.DeclaringType.FullName == "System.Net.IPAddress"
+                        && mr.Name == "Parse"
+                        && mr.Parameters.Count == 1)
+                    {
+                        ins.OpCode = OpCodes.Call;
+                        ins.Operand = asm.MainModule.ImportReference(srvResolveIpAddress);
+                        platformChecks++;
+                    }
+                }
+            }
+
+            if (type.FullName == "Phonest.ClientForUnity.HappyEngineClient" && method.IsConstructor && !method.IsStatic
+                && method.Parameters.Count == 1 && method.Parameters[0].ParameterType.FullName == "System.String[]"
+                && method.HasBody && !method.Body.Instructions.Any(i => i.Operand is MethodReference mr && mr.Name == "ResolveMicroGates"))
+            {
+                method.Body.SimplifyMacros();
+                var il = method.Body.GetILProcessor();
+                var first = method.Body.Instructions[0];
+                il.InsertBefore(first, il.Create(OpCodes.Ldarg, method.Parameters[0]));
+                il.InsertBefore(first, il.Create(OpCodes.Call, asm.MainModule.ImportReference(srvResolveMicroGates)));
+                il.InsertBefore(first, il.Create(OpCodes.Starg, method.Parameters[0]));
+                method.Body.OptimizeMacros();
+                platformChecks++;
+            }
+
+            if (((type.FullName == "Phonest.Client.Internal.GateConnector" && (method.Name == "ConnectGate" || method.Name == "ConnectGateBindAvatar"))
+                || (type.FullName == "Phonest.Client.GameClient" && method.Name == "SetCrossGateList"))
+                && method.Parameters.Count >= 2 && method.Parameters[1].ParameterType.FullName == "System.String[]"
+                && method.HasBody && !method.Body.Instructions.Any(i => i.Operand is MethodReference mr && mr.Name == "ResolveGameGates"))
+            {
+                method.Body.SimplifyMacros();
+                var il = method.Body.GetILProcessor();
+                var first = method.Body.Instructions[0];
+                il.InsertBefore(first, il.Create(OpCodes.Ldarg, method.Parameters[1]));
+                il.InsertBefore(first, il.Create(OpCodes.Call, asm.MainModule.ImportReference(srvResolveGameGates)));
+                il.InsertBefore(first, il.Create(OpCodes.Starg, method.Parameters[1]));
+                method.Body.OptimizeMacros();
+                platformChecks++;
+            }
+
+            if (asm.Name.Name == "Ro3Emu.ClientHooks" && method.HasBody)
+            {
+                foreach (var inst in method.Body.Instructions.ToList())
+                {
+                    if (inst.OpCode == OpCodes.Call && inst.Operand is MethodReference mr)
+                    {
+                        if (mr.DeclaringType.FullName == "UnityEngine.Debug"
+                            && (mr.Name == "Log" || mr.Name == "LogWarning"))
+                        {
+                            inst.Operand = asm.MainModule.ImportReference(logsOnce);
+                            platformChecks++;
+                        }
+                        else if (mr.DeclaringType.FullName == "UnityEngine.Application"
+                            && mr.Name == "get_dataPath")
+                        {
+                            inst.Operand = asm.MainModule.ImportReference(clientHooksDataPath);
+                            platformChecks++;
+                        }
+                    }
+                }
+            }
+
             // Every effect reaches the screen through Object.Instantiate, whatever loaded its prefab (the UI effects skip
             // DoLoadCompleted, and only the once-a-second scan fixed them, after their first frames were drawn magenta):
             //   Instantiate(...); -> Instantiate(...) dup [box T] call Hooks.Materials.FixInstance
@@ -322,4 +581,12 @@ static void StubReturningZero(MethodDefinition method)
     var il = method.Body.GetILProcessor();
     il.Append(il.Create(OpCodes.Ldc_I4_0));
     il.Append(il.Create(OpCodes.Ret));
+}
+
+static void ReplaceMethodBody(MethodDefinition method, Action<ILProcessor> emit)
+{
+    method.Body.ExceptionHandlers.Clear();
+    method.Body.Variables.Clear();
+    method.Body.Instructions.Clear();
+    emit(method.Body.GetILProcessor());
 }
