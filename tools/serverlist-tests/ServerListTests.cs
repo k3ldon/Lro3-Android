@@ -55,7 +55,7 @@ public sealed class ServerListTests
         Assert.Equal(5380, e.Http);
         Assert.Equal(20000, e.Micro);
         Assert.Equal(33100, e.Game);
-        Assert.Equal("official-140104", e.Version);
+        Assert.Equal("official-140105", e.Version);
         Assert.False(e.Editable);
     }
 
@@ -229,5 +229,53 @@ public sealed class ServerListTests
         Assert.True(ServerEndpoints.TrySplitHostPort("[2001:db8::1]:33100", out var h3, out var p3));
         Assert.Equal("2001:db8::1", h3);
         Assert.Equal(33100, p3);
+    }
+
+    [Theory]
+    [InlineData("official-140104", 140104)]
+    [InlineData("140105", 140105)]
+    [InlineData("Genesis (RO3Emu)", null)]
+    [InlineData("RO3Emu", null)]
+    [InlineData("", null)]
+    public void ParseClientReleaseExtractsNumericSequence(string raw, int? expected)
+    {
+        Assert.Equal(expected, ServerEndpoints.ParseClientRelease(raw));
+    }
+
+    [Fact]
+    public void ResolveClientVersionPrefersInstalledStateThenNumericServerFallback()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), "ro3android-ver-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            string patchState = Path.Combine(tempDir, "patch-state.json");
+            string launcherState = Path.Combine(tempDir, "launcher-state.json");
+            File.WriteAllText(patchState, "{\"version\":\"official-140105\",\"complete\":true,\"files\":{}}");
+            File.WriteAllText(launcherState, "{\"version\":\"official-140104\"}");
+
+            Assert.Equal(
+                "official-140105",
+                ServerEndpoints.ResolveClientVersion(new[] { patchState, launcherState }, "official-140104"));
+
+            File.Delete(patchState);
+            Assert.Equal(
+                "official-140104",
+                ServerEndpoints.ResolveClientVersion(new[] { patchState, launcherState }, "official-140103"));
+
+            File.Delete(launcherState);
+            Assert.Equal(
+                "official-140105",
+                ServerEndpoints.ResolveClientVersion(new[] { patchState, launcherState }, "official-140105"));
+
+            Assert.Equal(
+                string.Empty,
+                ServerEndpoints.ResolveClientVersion(new[] { patchState, launcherState }, "RO3Emu"));
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+                Directory.Delete(tempDir, true);
+        }
     }
 }
