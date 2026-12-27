@@ -64,7 +64,7 @@ jobs:
             mkdir -p "$out"
             "$NDK_BIN/${target}-clang" -O3 -fPIC -shared native/fsni/fsni.c -llog -o "$out/libfsni.so"
             "$NDK_BIN/${target}-clang" -O3 -fPIC -c xlua/ro3_chunk.c -o "$out/ro3_chunk.o"
-            "$NDK_BIN/${target}-clang++" -O3 -fPIC -shared -std=c++17 -Inative/tex -Inative/tex/etcpak \
+            "$NDK_BIN/${target}-clang++" -O3 -fPIC -shared -static-libstdc++ -std=c++17 -Inative/tex -Inative/tex/etcpak \
               native/tex/ro3_tex.cpp native/tex/etcpak/*.cpp -lm -o "$out/libro3_tex.so"
             ls -lh "$out"
           done

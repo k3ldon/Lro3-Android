@@ -26,6 +26,6 @@ foreach ($a in $abis) {
   $outSo = Join-Path $outDir 'libro3_tex.so'
   $clang = Join-Path $bin "$($a.Target)-clang++.cmd"
   Write-Host "== Building $outSo"
-  & $clang -O3 -fPIC -shared -std=c++17 "-I$texDir" "-I$etcpak" @cppFiles -lm -o $outSo
+  & $clang -O3 -fPIC -shared -static-libstdc++ -std=c++17 "-I$texDir" "-I$etcpak" @cppFiles -lm -o $outSo
   if ($LASTEXITCODE) { throw "Failed to compile libro3_tex.so for $($a.Abi)" }
 }
