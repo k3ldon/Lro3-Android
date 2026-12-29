@@ -31,6 +31,19 @@ namespace Ro3Android
         internal static readonly Dictionary<string, string> OriginalShaderByName = new Dictionary<string, string>();
         private float _next;
 
+        private static readonly (string Target, string[] Aliases)[] ShaderAliases =
+        {
+            ("TextMeshPro/Distance Field", new[]
+            {
+                "TextMeshPro/Distance Field SSD",
+                "TextMeshPro/Distance Field Overlay",
+                "TextMeshPro/Mobile/Distance Field",
+                "TextMeshPro/Mobile/Distance Field SSD",
+                "TextMeshPro/Mobile/Distance Field - Masking",
+                "Hidden/TMP/Internal/Editor/Distance Field SSD",
+            }),
+        };
+
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         private static void Install()
         {
@@ -43,6 +56,19 @@ namespace Ro3Android
         {
             foreach (var s in Resources.LoadAll<Shader>("Ro3Shaders"))
                 if (!_ours.ContainsKey(s.name)) _ours[s.name] = s;
+            foreach (var (target, aliases) in ShaderAliases)
+            {
+                if (!_ours.TryGetValue(target, out var shader))
+                {
+                    shader = Shader.Find(target);
+                    if (shader == null) continue;
+                    _ours[target] = shader;
+                }
+                foreach (var alias in aliases)
+                {
+                    if (!_ours.ContainsKey(alias)) _ours[alias] = shader;
+                }
+            }
             _fallback = Shader.Find("Hidden/Ro3Android/Fallback");
             _fallback3D = Shader.Find("Hidden/Ro3Android/Fallback3D");
             _invisible = Shader.Find("Hidden/Ro3Android/Invisible");
