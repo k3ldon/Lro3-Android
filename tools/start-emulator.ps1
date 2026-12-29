@@ -7,20 +7,21 @@ param(
   [switch]$Headless,
   [switch]$E2E
 )
-$ErrorActionPreference = 'Stop'
+$ErrorActionPreference = 'Continue'
 $env:ANDROID_HOME = 'C:\Dev\Android\sdk'
 $env:ANDROID_AVD_HOME = 'C:\Dev\Android\avd'
 $emu = Join-Path $env:ANDROID_HOME 'emulator\emulator.exe'
 $adb = Join-Path $env:ANDROID_HOME 'platform-tools\adb.exe'
 
-$running = & $adb devices 2>$null | Select-String 'emulator-\d+\s+device'
+& $adb start-server 2>&1 | Out-Null
+$running = & $adb devices 2>&1 | Select-String 'emulator-\d+\s+device'
 if (-not $running) {
-  $emuArgs = @('-avd', $Avd, '-gpu', 'host', '-feature', '-Vulkan', '-dns-server', '1.1.1.1,8.8.8.8', '-no-metrics')
+  $emuArgs = @('-avd', $Avd, '-no-snapshot-load', '-gpu', 'host', '-feature', '-Vulkan', '-dns-server', '1.1.1.1,8.8.8.8', '-no-metrics')
   if ($Headless) { $emuArgs += '-no-window', '-no-audio' }
   Write-Host "== Starting Android Emulator ($Avd)..."
   Start-Process -FilePath $emu -ArgumentList $emuArgs
   & $adb wait-for-device
-  while ((& $adb shell getprop sys.boot_completed 2>$null).Trim() -ne '1') {
+  while ((& $adb shell getprop sys.boot_completed 2>&1 | Out-String).Trim() -ne '1') {
     Start-Sleep -Seconds 2
   }
   Write-Host "== Emulator booted!"
