@@ -31,8 +31,13 @@ if (-not $running) {
 if ($Apk) {
   if (-not (Test-Path $Apk)) { throw "APK not found: $Apk" }
   Write-Host "== Installing $Apk..."
-  & $adb install -r $Apk
-  if ($LASTEXITCODE) { throw "adb install failed" }
+  & $adb install -r $Apk 2>&1
+  if ($LASTEXITCODE) {
+    Write-Host "== Signature mismatch; reinstalling cleanly..."
+    & $adb uninstall $Package 2>&1 | Out-Null
+    & $adb install -r $Apk
+    if ($LASTEXITCODE) { throw "adb install failed" }
+  }
 }
 
 if ($E2E) {
