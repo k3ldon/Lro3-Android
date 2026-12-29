@@ -1,6 +1,8 @@
 using System;
 using System.IO;
+using System.Text;
 using UnityEditor;
+using UnityEditor.Android;
 using UnityEditor.Build.Reporting;
 using UnityEditor.SceneManagement;
 using UnityEngine;
@@ -111,6 +113,9 @@ namespace Ro3Android.Editor
             PlayerSettings.defaultInterfaceOrientation = UIOrientation.AutoRotation;
             PlayerSettings.allowedAutorotateToPortrait = false;
             PlayerSettings.allowedAutorotateToPortraitUpsideDown = false;
+            PlayerSettings.Android.startInFullscreen = true;
+            PlayerSettings.Android.renderOutsideSafeArea = true;
+            PlayerSettings.gcIncremental = true;
             PlayerSettings.Android.forceInternetPermission = true;
             // The emulator speaks plain HTTP; this also sets usesCleartextTraffic in the manifest.
             PlayerSettings.insecureHttpOption = InsecureHttpOption.AlwaysAllowed;
@@ -142,6 +147,56 @@ namespace Ro3Android.Editor
             if (File.Exists(BootScene)) return;
             var scene = EditorSceneManager.NewScene(NewSceneSetup.DefaultGameObjects, NewSceneMode.Single);
             EditorSceneManager.SaveScene(scene, BootScene);
+        }
+    }
+
+    /// <summary>
+    /// Tunes Android big.LITTLE thread affinity, incremental GC slice, and shader chunk budget in boot.config
+    /// right before Gradle packages the APK/AAB.
+    /// </summary>
+    public sealed class BootConfigPostProcessor : IPostGenerateGradleAndroidProject
+    {
+        public int callbackOrder => 100;
+
+        private static readonly (string Key, string Value)[] Directives =
+        {
+            ("max-chunks-per-shader", "10"),
+            ("gc-max-time-slice", "3"),
+            ("androidStartInFullscreen", "1"),
+            ("androidRenderOutsideSafeArea", "1"),
+            ("platform-android-cpucapacity-threshold", "800"),
+            ("platform-android-unitymain-affinity", "big"),
+            ("platform-android-gfxdeviceworker-affinity", "big"),
+            ("platform-android-jobworker-affinity", "little"),
+            ("job-worker-count", "6"),
+        };
+
+        public void OnPostGenerateGradleAndroidProject(string path)
+        {
+            string bootConfig = Path.Combine(path, "src", "main", "assets", "bin", "Data", "boot.config");
+            if (!File.Exists(bootConfig))
+            {
+                Debug.LogWarning("[Ro3Android] boot.config not found at " + bootConfig);
+                return;
+            }
+
+            string content = File.ReadAllText(bootConfig, Encoding.UTF8);
+            var sb = new StringBuilder(content);
+            if (sb.Length > 0 && sb[sb.Length - 1] != '\n') sb.Append('\n');
+            int added = 0;
+            foreach (var (key, value) in Directives)
+            {
+                if (content.IndexOf(key + "=", StringComparison.OrdinalIgnoreCase) < 0)
+                {
+                    sb.Append(key).Append('=').Append(value).Append('\n');
+                    added++;
+                }
+            }
+            if (added > 0)
+            {
+                File.WriteAllText(bootConfig, sb.ToString(), new UTF8Encoding(false));
+                Debug.Log($"[Ro3Android] Applied {added} Android performance directives to boot.config");
+            }
         }
     }
 }
