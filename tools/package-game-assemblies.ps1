@@ -85,9 +85,42 @@ foreach ($dll in Get-ChildItem (Join-Path $stage 'ro3_Data\Managed') -Filter *.d
 $link = "<linker>`n" + (($names | Sort-Object | ForEach-Object { "  <assembly fullname=`"$_`" preserve=`"all`"/>" }) -join "`n") + "`n</linker>`n"
 [IO.File]::WriteAllText((Join-Path $game 'link.xml'), $link)
 
+$pcRes = Join-Path $pkgRoot 'PCResources'
+New-Item -ItemType Directory -Force $pcRes | Out-Null
+Write-Host "== Extracting PC TextAsset Resources (XLuaScripts, Obfuz, HLSDK, configs)"
+$pyExtract = @'
+import os, sys, struct, UnityPy
+ro3_data, out_dir = sys.argv[1], sys.argv[2]
+env = UnityPy.load(
+    os.path.join(ro3_data, 'globalgamemanagers'),
+    os.path.join(ro3_data, 'globalgamemanagers.assets'),
+    os.path.join(ro3_data, 'resources.assets'),
+)
+rm = next(obj.read() for obj in env.objects if obj.type.name == 'ResourceManager')
+count = 0
+for key, pptr in rm.m_Container:
+    if pptr.m_PathID == 0:
+        continue
+    if pptr.type.name != 'TextAsset':
+        continue
+    raw_obj = pptr.deref().get_raw_data()
+    nlen = struct.unpack_from('<I', raw_obj, 0)[0]
+    off = 4 + ((nlen + 3) & ~3)
+    slen = struct.unpack_from('<I', raw_obj, off)[0]
+    data = raw_obj[off + 4 : off + 4 + slen]
+    dst = os.path.join(out_dir, *key.split('/')) + '.bytes'
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    with open(dst, 'wb') as f:
+        f.write(data)
+    count += 1
+print(f"Extracted {count} TextAssets -> {out_dir}")
+'@
+$pyExtract | python - (Join-Path $Client 'ro3_Data') $pcRes
+if ($LASTEXITCODE) { throw 'Python PC Resource extraction failed' }
+
 New-Item -ItemType Directory -Force (Split-Path $OutTar) | Out-Null
 if (Test-Path $OutTar) { Remove-Item -Force $OutTar }
-& tar -czf $OutTar -C $pkgRoot Game
+& tar -czf $OutTar -C $pkgRoot Game PCResources
 if ($LASTEXITCODE) { throw 'tar failed' }
 $sizeMB = [math]::Round((Get-Item $OutTar).Length / 1MB, 2)
-Write-Host "== Packaged $($names.Count) assemblies -> $OutTar ($sizeMB MB)"
+Write-Host "== Packaged $($names.Count) assemblies + PCResources -> $OutTar ($sizeMB MB)"

@@ -110,9 +110,17 @@ jobs:
         run: |
           if [ -n "$GH_TOKEN" ]; then
             gh release download v1-assemblies -R k3ldon/Lro3-Android-Assets -p game-assemblies-android.tar.gz -O /tmp/game-assemblies-android.tar.gz
-            mkdir -p unity-template/Assets/Plugins
-            tar -xzf /tmp/game-assemblies-android.tar.gz -C unity-template/Assets/Plugins
+            rm -rf /tmp/game-pkg && mkdir -p /tmp/game-pkg unity-template/Assets/Plugins
+            tar -xzf /tmp/game-assemblies-android.tar.gz -C /tmp/game-pkg
+            rm -rf unity-template/Assets/Plugins/Game
+            mv /tmp/game-pkg/Game unity-template/Assets/Plugins/Game
             echo "Injected $(ls unity-template/Assets/Plugins/Game/*.dll | wc -l) game DLLs"
+            if [ -d /tmp/game-pkg/PCResources ]; then
+              rm -rf unity-template/Assets/PC/Resources
+              mkdir -p unity-template/Assets/PC/Resources
+              cp -r /tmp/game-pkg/PCResources/. unity-template/Assets/PC/Resources/
+              echo "Injected $(find unity-template/Assets/PC/Resources -type f | wc -l) PC Resource TextAssets"
+            fi
           else
             echo "::warning::ASSETS_REPO_TOKEN not set; building shell-only APK without private game DLLs"
           fi
