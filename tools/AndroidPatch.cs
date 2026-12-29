@@ -209,6 +209,32 @@ foreach (var file in Directory.GetFiles(managed, "*.dll").OrderBy(f => f))
                     bundleLoads++;
                 }
             }
+            if (type.FullName == "AkInitializer" && method.Name == "OnEnable" && method.HasBody)
+            {
+                // Wwise is stubbed on Android: AkInitializer.OnEnable throws NRE in AkCommonUserSettings.CopyTo,
+                // aborting AD_WwiseManager.<InitWwise>b__2 before boot continues.
+                ReplaceMethodBody(method, il => il.Append(il.Create(OpCodes.Ret)));
+                platformChecks++;
+            }
+
+            if (type.FullName == "AD_WwiseManager" && method.Name == "ClearWaitLoadEvents" && method.HasBody)
+            {
+                // Wwise is stubbed on Android: mark loadedInitBank = true and release ExecuteWaitInitCallbacks()
+                // so GameMain/Lua startup never hangs waiting for Init.bnk.
+                var loadedField = type.Fields.First(x => x.Name == "loadedInitBank");
+                var execWait = type.Methods.First(x => x.Name == "ExecuteWaitInitCallbacks");
+                var il = method.Body.GetILProcessor();
+                var first = method.Body.Instructions[0];
+                il.InsertBefore(first, il.Create(OpCodes.Ldarg_0));
+                il.InsertBefore(first, il.Create(OpCodes.Ldc_I4_1));
+                il.InsertBefore(first, il.Create(OpCodes.Stfld, loadedField));
+                il.InsertBefore(first, il.Create(OpCodes.Ldarg_0));
+                il.InsertBefore(first, il.Create(OpCodes.Call, execWait));
+                il.InsertBefore(first, il.Create(OpCodes.Ldstr, "[Ro3Android] Wwise InitBank stubbed - releasing wait-init callbacks"));
+                il.InsertBefore(first, il.Create(OpCodes.Call, asm.MainModule.ImportReference(logsOnce)));
+                platformChecks++;
+            }
+
             if (type.FullName == "HappyEngine.TerrainColliderBake.ColliderBaker" && method.Name == "SetBakeMode" && method.HasBody)
             {
                 var il = method.Body.GetILProcessor();
