@@ -100,14 +100,18 @@ jobs:
           name: native-libs
           path: unity-template/Assets/Plugins/Android/libs/
 
-      - name: Download Patched Game Assemblies
+      - name: Download Patched Game Assemblies (Private Repo)
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.ASSETS_REPO_TOKEN }}
         run: |
-          gh release download v1-assemblies -R ${{ github.repository }} -p game-assemblies-android.tar.gz -O /tmp/game-assemblies-android.tar.gz
-          mkdir -p unity-template/Assets/Plugins
-          tar -xzf /tmp/game-assemblies-android.tar.gz -C unity-template/Assets/Plugins
-          echo "Injected $(ls unity-template/Assets/Plugins/Game/*.dll | wc -l) game DLLs"
+          if [ -n "$GH_TOKEN" ]; then
+            gh release download v1-assemblies -R k3ldon/Lro3-Android-Assets -p game-assemblies-android.tar.gz -O /tmp/game-assemblies-android.tar.gz
+            mkdir -p unity-template/Assets/Plugins
+            tar -xzf /tmp/game-assemblies-android.tar.gz -C unity-template/Assets/Plugins
+            echo "Injected $(ls unity-template/Assets/Plugins/Game/*.dll | wc -l) game DLLs"
+          else
+            echo "::warning::ASSETS_REPO_TOKEN not set; building shell-only APK without private game DLLs"
+          fi
 
       - name: Fetch Unity Built-in & TextMeshPro Shaders
         run: |
