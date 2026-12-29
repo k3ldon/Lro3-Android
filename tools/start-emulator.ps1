@@ -9,7 +9,7 @@ param(
 )
 $ErrorActionPreference = 'Continue'
 $env:ANDROID_HOME = 'C:\Dev\Android\sdk'
-$env:ANDROID_AVD_HOME = 'C:\Dev\Android\avd'
+$env:ANDROID_AVD_HOME = 'D:\Android\avd'
 $emu = Join-Path $env:ANDROID_HOME 'emulator\emulator.exe'
 $adb = Join-Path $env:ANDROID_HOME 'platform-tools\adb.exe'
 
@@ -34,10 +34,27 @@ if ($Apk) {
   Write-Host "== Installing $Apk..."
   & $adb install -r $Apk 2>&1
   if ($LASTEXITCODE) {
-    Write-Host "== Signature mismatch; reinstalling cleanly..."
+    Write-Host "== Signature mismatch; preserving 22 GB VFS before clean reinstall..."
+    & $adb root 2>&1 | Out-Null
+    Start-Sleep -Seconds 2
+    & $adb wait-for-device
+    $vfsPath = "/data/media/0/Android/data/$Package/files/StreamingAssets"
+    $bakPath = "/data/media/0/ro3_vfs_backup"
+    $hasVfs = (& $adb shell "[ -d '$vfsPath' ] && echo YES || echo NO" 2>&1 | Out-String).Trim()
+    if ($hasVfs -eq 'YES') {
+      & $adb shell "mv '$vfsPath' '$bakPath'"
+      if ($LASTEXITCODE) { throw "Failed to back up VFS before uninstall!" }
+    }
     & $adb uninstall $Package 2>&1 | Out-Null
     & $adb install -r $Apk
     if ($LASTEXITCODE) { throw "adb install failed" }
+    $hasBak = (& $adb shell "[ -d '$bakPath' ] && echo YES || echo NO" 2>&1 | Out-String).Trim()
+    if ($hasBak -eq 'YES') {
+      $uid = (& $adb shell "stat -c %u /data/data/$Package" 2>&1 | Out-String).Trim()
+      & $adb shell "mkdir -p /data/media/0/Android/data/$Package/files && mv '$bakPath' '$vfsPath' && chown -R ${uid}:${uid} /data/media/0/Android/data/$Package && chmod -R 775 /data/media/0/Android/data/$Package/files && sync"
+      if ($LASTEXITCODE) { throw "Failed to restore VFS after install!" }
+      Write-Host "== VFS restored intact (UID $uid)"
+    }
   }
 }
 
