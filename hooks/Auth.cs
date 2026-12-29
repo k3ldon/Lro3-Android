@@ -439,8 +439,7 @@ namespace Ro3Android.Hooks
                 modal._cancelBtn = OverlayUi.MakeButton(card, "Cancelar", new Vector2(180, 54), new Vector2(-110, -110), new Color(0.28f, 0.30f, 0.36f, 1f));
                 modal._submitBtn = OverlayUi.MakeButton(card, "Verificar", new Vector2(200, 54), new Vector2(110, -110), new Color(0.82f, 0.62f, 0.22f, 1f));
 
-                modal._cancelBtn.onClick.AddListener(() => modal.CancelHandler?.Invoke());
-                modal._submitBtn.onClick.AddListener(() =>
+                void TrySubmit()
                 {
                     string code = (modal._input.text ?? "").Trim();
                     if (code.Length < 6)
@@ -449,7 +448,11 @@ namespace Ro3Android.Hooks
                         return;
                     }
                     modal.SubmitHandler?.Invoke(code);
-                });
+                }
+
+                modal._cancelBtn.onClick.AddListener(() => modal.CancelHandler?.Invoke());
+                modal._submitBtn.onClick.AddListener(TrySubmit);
+                modal._input.onSubmit.AddListener(_ => TrySubmit());
 
                 modal._input.ActivateInputField();
                 return modal;

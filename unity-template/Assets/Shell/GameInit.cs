@@ -45,6 +45,16 @@ namespace Ro3Android
                 es.AddComponent(eventSystem);
                 if (inputModule != null) es.AddComponent(inputModule);
                 UnityEngine.Object.DontDestroyOnLoad(es);
+                UnityEngine.SceneManagement.SceneManager.sceneLoaded += (_, __) =>
+                {
+                    if (es == null) return;
+                    var all = UnityEngine.Object.FindObjectsOfType(eventSystem);
+                    if (all != null && all.Length > 1)
+                    {
+                        UnityEngine.Object.Destroy(es);
+                        Debug.Log("[Ro3Android.GameInit] Removed bootstrap EventSystem in favor of scene EventSystem");
+                    }
+                };
             }
             var startup = Type.GetType("Ro3Startup, Assembly-CSharp");
             if (startup == null) { Debug.LogError("[Ro3Android] Ro3Startup not found: the game assemblies are missing from the build"); return; }
