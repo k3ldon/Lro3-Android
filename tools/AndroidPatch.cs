@@ -356,6 +356,16 @@ foreach (var file in Directory.GetFiles(managed, "*.dll").OrderBy(f => f))
                 platformChecks++;
             }
 
+            if ((type.FullName == "Ro3Emu.ClientHooks.UiTweaks" && method.Name == "HidePassword" ||
+                 type.FullName == "Ro3Emu.ClientHooks.LoginGmBox" && method.Name == "Tick" ||
+                 type.FullName == "Phonest.Net.SocketExt" && method.Name == "SetKeepAlive") && method.HasBody)
+            {
+                // Keep the password field visible for multiplayer login + 2FA, don't overwrite it with
+                // "offline+nogm", and no-op Windows-only IOControlCode.KeepAliveValues on Android sockets.
+                ReplaceMethodBody(method, il => il.Append(il.Create(OpCodes.Ret)));
+                platformChecks++;
+            }
+
             if (type.FullName == "Script.CSharp.SDK.MetaSDKUtil" && method.Name == "Obf_yfA" && method.HasBody)
             {
                 ReplaceMethodBody(method, il =>
