@@ -18,6 +18,10 @@ on:
         description: 'Build Release AAB for Google Play (signed)'
         type: boolean
         default: false
+      gles_emulator:
+        description: 'Include OpenGLES3 (for PC Android Emulator testing)'
+        type: boolean
+        default: false
   push:
     branches:
       - main
@@ -155,7 +159,7 @@ jobs:
           buildMethod: Ro3Android.Editor.BuildAndroid.Build
           versioning: None
           version: ${{ github.event.inputs.version || '1.0.91' }}
-          customParameters: -ro3Release -ro3Version ${{ github.event.inputs.version || '1.0.92' }} ${{ github.event.inputs.release_build == 'true' && '-ro3Aab' || '' }}
+          customParameters: -ro3Release -ro3Version ${{ github.event.inputs.version || '1.0.92' }} ${{ github.event.inputs.release_build == 'true' && '-ro3Aab' || '' }} ${{ github.event.inputs.gles_emulator == 'true' && '-ro3Gles' || '' }}
           allowDirtyBuild: true
           androidExportType: ${{ github.event.inputs.release_build == 'true' && 'androidAppBundle' || 'androidPackage' }}
           androidTargetSdkVersion: AndroidApiLevel34
