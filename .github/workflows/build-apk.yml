@@ -155,9 +155,9 @@ jobs:
           buildMethod: Ro3Android.Editor.BuildAndroid.Build
           versioning: None
           version: ${{ github.event.inputs.version || '1.0.91' }}
-          customParameters: -ro3Release -ro3Version ${{ github.event.inputs.version || '1.0.91' }} ${{ github.event.inputs.release_build && '-ro3Aab' || '' }}
+          customParameters: -ro3Release -ro3Version ${{ github.event.inputs.version || '1.0.92' }} ${{ github.event.inputs.release_build == 'true' && '-ro3Aab' || '' }}
           allowDirtyBuild: true
-          androidExportType: ${{ github.event.inputs.release_build && 'androidAppBundle' || 'androidPackage' }}
+          androidExportType: ${{ github.event.inputs.release_build == 'true' && 'androidAppBundle' || 'androidPackage' }}
           androidTargetSdkVersion: AndroidApiLevel34
           androidKeystoreName: ${{ secrets.ANDROID_KEYSTORE_NAME }}
           androidKeystoreBase64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
