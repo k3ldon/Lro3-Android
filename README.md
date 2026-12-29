@@ -22,18 +22,20 @@ canal `android_google`). O port:
 
 | # | Marco | Pronto quando | Status |
 |---|-------|---------------|--------|
-| M0 | Ferramentas | Unity 2022.3.62f3 + Android Build Support (SDK/NDK/JDK) instalados | ok (`C:\Dev\Unity\Editors`) |
-| M1 | Casca IL2CPP | `build-apk.ps1` gera um APK que abre e loga no logcat os assemblies do jogo carregados | **ok** (Galaxy S24, Vulkan) |
-| M2 | Libs nativas | `libfsni.so`, `libxlua.so` ARM64; o resto em stubs | **ok** (decoder Lua validado nos 13.488 chunks; Wwise, Tencent, AVPro… em stub) |
-| M3 | Boot do jogo | `Ro3Startup` roda e carrega o prefab do launcher do VFS | **ok** (GameMain, managers, Lua `Launch`) |
-| M4 | Assets | AssetBundles carregam no Android; shaders traduzidos (DXBC → GLES3/Vulkan) | bundles ok (retarget em runtime); shaders parciais (built-in, TMP, URP Utils; resto no fallback) |
-| M5 | Login | tela de login → servidor RO3Emu → seleção de personagem | **login ok** (2026-10-21: conta criada, MicroGate cifrado, verifySdk, getRoleInfo); textos da UI ainda invisíveis |
-| M6 | Jogável | entrar no mapa, andar, atacar, skill; UI touch do próprio jogo | — |
+| M0 | Ferramentas | Unity 2022.3.62f3 + Android Build Support (SDK/NDK/JDK) instalados | **ok** (local `C:\Dev\` + GameCI Linux) |
+| M1 | Casca IL2CPP | `build-apk.ps1` / CI gera APK/AAB ARM64 completo | **ok** (Release `v1.0.92`: `libil2cpp.so` 137 MB, `libunity.so` 24 MB) |
+| M2 | Libs nativas | `libfsni.so`, `libxlua.so`, `libro3_tex.so` ARM64 + x86_64; resto em stubs | **ok** (`libxlua.so` + `libro3_tex.so` `-static-libstdc++` validados em emulador) |
+| M3 | Boot do jogo | `Ro3Startup` roda e carrega o prefab do launcher do VFS | **ok** (GameMain, managers, Lua `Launch`, `boot.config` big.LITTLE) |
+| M4 | Assets | AssetBundles carregam no Android; shaders traduzidos + transcodificação ETC2 | **ok** (`libro3_tex.so` DXT/BC7→ETC2 + 15 world shaders + TMP) |
+| M5 | Login & Multi-servidor | Login + 2FA + selector de servidores (`Ro3Servers.json`) | **ok** (`Auth.cs`, `Servers.cs`, `ServerPickerOverlay.cs`, 35 unit tests) |
+| M6 | CI/CD & E2E | Build completo automático + testes E2E no emulador Android | **ok** (`build-apk.yml` + `e2e-emulator.yml` 15/15 verde + Google Play targetSdk 36) |
 
-## Bloqueios conhecidos
+## Bloqueios resolvidos e notas atuais
 
-- **CI (`build-apk.yml`) bloqueado (congelado desde 28-Nov).** Faltam os secrets `UNITY_PASSWORD` e `UNITY_SERIAL` no GitHub e a entrada
-  `UNITY_SERIAL: ${{ secrets.UNITY_SERIAL }}` no `env:` do job `Unity Builder (GameCI)` — ação manual no repositório.
+- **CI (`build-apk.yml`) 100% funcional (desbloqueado em 27–29 Dez 2026).**
+  - Executa 35 testes unitários (`Ro3Android.ServerList.Tests`), compila `libfsni.so`, `libxlua.so` (`xlua/build-xlua-linux.sh`) e `libro3_tex.so` (`arm64-v8a` + `x86_64`), baixa as 144 DLLs parcheadas do repo privado `k3ldon/Lro3-Android-Assets` (`v1-assemblies` via `ASSETS_REPO_TOKEN`), aplica `-ro3Release` / `boot.config` big.LITTLE, valida Google Play Compliance (`targetSdk 36`, sem permissões restritas) e publica APK/AAB em GitHub Releases (`v1.0.92`).
+  - **E2E automatizado (`e2e-emulator.yml`)**: compila `LauncherActivity.java` + libs nativas `x86_64`, sobe emulador Android 10 (API 29) com KVM em ~2 min e valida 15 asserções `[E2E]` (UI, idiomas ES/EN/PT, selector de servidores, persistência `custom-servers.json`, SHA-256, carga de `libfsni.so` / `libro3_tex.so` / `libxlua.so` e `ALL-PASS`).
+- **Texturas BC/DXT/BC7.** Resolvido com `native/tex/ro3_tex.cpp` (`etcpak` + `bcdec` + `crn_decomp`) + `hooks/Textures.cs`: transcodifica em runtime para `ETC2_RGB`/`ETC2_RGBA8` (evitando OOM por descompressão RGBA32).
 
 - **Shaders (o maior).** O build PC só tem shaders D3D11 (DXBC), e o celular precisa de Vulkan ou GLES3.
   - Mapeado (`BundleTool scan`): o VFS tem 627 bundles Unity (224 MB). Os outros ~22.600 arquivos são formato

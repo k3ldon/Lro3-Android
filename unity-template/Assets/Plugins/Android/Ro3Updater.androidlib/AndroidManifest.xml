@@ -8,9 +8,6 @@
   <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
   <application>
     <meta-data android:name="unityplayer.SkipPermissionsDialog" android:value="true" />
-    <meta-data android:name="unity.render-outside-safearea" android:value="true" />
-    <meta-data android:name="notch.config" android:value="portrait|landscape" />
-    <meta-data android:name="unity.auto-report-fully-drawn" android:value="true" />
     <activity android:name="com.ro3emu.launcher.LauncherActivity" android:exported="true" android:screenOrientation="sensorLandscape" android:theme="@android:style/Theme.NoTitleBar.Fullscreen" />
     <service android:name="com.ro3emu.updater.UpdateService" android:exported="false" android:foregroundServiceType="dataSync" />
   </application>
