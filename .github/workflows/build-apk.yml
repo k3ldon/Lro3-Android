@@ -58,7 +58,7 @@ jobs:
         run: |
           echo "NDK_BIN=$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin" >> $GITHUB_ENV
 
-      - name: Compile libfsni.so, ro3_chunk.o, and libro3_tex.so
+      - name: Compile libfsni.so, libxlua.so, and libro3_tex.so
         run: |
           for abi_target in "arm64-v8a:aarch64-linux-android29" "x86_64:x86_64-linux-android29"; do
             abi="${abi_target%%:*}"
@@ -66,9 +66,9 @@ jobs:
             out="build/libs/$abi"
             mkdir -p "$out"
             "$NDK_BIN/${target}-clang" -O3 -fPIC -shared native/fsni/fsni.c -llog -o "$out/libfsni.so"
-            "$NDK_BIN/${target}-clang" -O3 -fPIC -c xlua/ro3_chunk.c -o "$out/ro3_chunk.o"
             "$NDK_BIN/${target}-clang++" -O3 -fPIC -shared -static-libstdc++ -std=c++17 -Inative/tex -Inative/tex/etcpak \
               native/tex/ro3_tex.cpp native/tex/etcpak/*.cpp -lm -o "$out/libro3_tex.so"
+            bash xlua/build-xlua-linux.sh "$abi" "$out"
             ls -lh "$out"
           done
 
@@ -100,6 +100,19 @@ jobs:
           name: native-libs
           path: unity-template/Assets/Plugins/Android/libs/
 
+      - name: Download Patched Game Assemblies (Private Repo)
+        env:
+          GH_TOKEN: ${{ secrets.ASSETS_REPO_TOKEN }}
+        run: |
+          if [ -n "$GH_TOKEN" ]; then
+            gh release download v1-assemblies -R k3ldon/Lro3-Android-Assets -p game-assemblies-android.tar.gz -O /tmp/game-assemblies-android.tar.gz
+            mkdir -p unity-template/Assets/Plugins
+            tar -xzf /tmp/game-assemblies-android.tar.gz -C unity-template/Assets/Plugins
+            echo "Injected $(ls unity-template/Assets/Plugins/Game/*.dll | wc -l) game DLLs"
+          else
+            echo "::warning::ASSETS_REPO_TOKEN not set; building shell-only APK without private game DLLs"
+          fi
+
       - name: Fetch Unity Built-in & TextMeshPro Shaders
         run: |
           mkdir -p unity-template/ThirdParty~/builtin_shaders unity-template/ThirdParty~/tmp unity-template/ThirdParty~/tmpess unity-template/ThirdParty~/tmpess-out
@@ -109,12 +122,12 @@ jobs:
           curl -fsSL "https://download.packages.unity.com/com.unity.textmeshpro/-/com.unity.textmeshpro-3.0.9.tgz" -o unity-template/ThirdParty~/tmp.tgz
           tar -xzf unity-template/ThirdParty~/tmp.tgz -C unity-template/ThirdParty~/tmp
           tar -xzf "unity-template/ThirdParty~/tmp/package/Package Resources/TMP Essential Resources.unitypackage" -C unity-template/ThirdParty~/tmpess
+          mkdir -p unity-template/Assets/Shell/Resources/Ro3Shaders/TMP
           for d in unity-template/ThirdParty~/tmpess/*/; do
             p=$(head -n1 "${d}pathname" 2>/dev/null | tr -d '\r')
             case "$p" in
-              *.shader|*.cginc|*LiberationSans.ttf)
-                mkdir -p "unity-template/ThirdParty~/tmpess-out/$(dirname "$p")"
-                cp "${d}asset" "unity-template/ThirdParty~/tmpess-out/$p"
+              *.shader|*.cginc)
+                cp "${d}asset" "unity-template/Assets/Shell/Resources/Ro3Shaders/TMP/$(basename "$p")"
                 ;;
             esac
           done
@@ -141,8 +154,8 @@ jobs:
           buildName: Lro3-Android
           buildMethod: Ro3Android.Editor.BuildAndroid.Build
           versioning: None
-          version: ${{ github.event.inputs.version || '1.0.90' }}
-          customParameters: -ro3Version ${{ github.event.inputs.version || '1.0.90' }}
+          version: ${{ github.event.inputs.version || '1.0.91' }}
+          customParameters: -ro3Release -ro3Version ${{ github.event.inputs.version || '1.0.91' }} ${{ github.event.inputs.release_build && '-ro3Aab' || '' }}
           allowDirtyBuild: true
           androidExportType: ${{ github.event.inputs.release_build && 'androidAppBundle' || 'androidPackage' }}
           androidTargetSdkVersion: AndroidApiLevel34
@@ -152,10 +165,17 @@ jobs:
           androidKeyaliasName: ${{ secrets.ANDROID_KEYALIAS_NAME }}
           androidKeyaliasPass: ${{ secrets.ANDROID_KEYALIAS_PASS }}
 
-      - name: Google Play Compliance Check
+      - name: Google Play Compliance & Structural APK Verification
         run: |
           grep -q 'foregroundServiceType="dataSync"' unity-template/Assets/Plugins/Android/Ro3Updater.androidlib/AndroidManifest.xml
           ! grep -rn 'REQUEST_INSTALL_PACKAGES\|MANAGE_EXTERNAL_STORAGE\|QUERY_ALL_PACKAGES' unity-template/Assets/Plugins/Android/
+          if [ -f out/ro3emu.apk ]; then
+            ls -lh out/ro3emu.apk
+            unzip -l out/ro3emu.apk | grep -E 'lib(il2cpp|xlua|fsni|ro3_tex|unity)\.so'
+            for lib in libil2cpp.so libxlua.so libfsni.so libro3_tex.so; do
+              unzip -l out/ro3emu.apk | grep -q "lib/arm64-v8a/$lib" || { echo "::error::Missing $lib in APK"; exit 1; }
+            done
+          fi
 
       - name: Upload Build Artifact
         uses: actions/upload-artifact@v4

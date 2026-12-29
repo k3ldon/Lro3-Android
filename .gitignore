@@ -5,3 +5,5 @@
 **/bin/
 **/obj/
 unity-template/Assets/Plugins/Android/libs/
+*.apk
+*.aab

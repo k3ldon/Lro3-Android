@@ -509,11 +509,12 @@ public class LauncherActivity extends Activity {
             }
             e2eLog("storage-sha256-verified", "sha256-32B");
 
-            // Deep test: load native C/C++ bridges (libfsni.so & libro3_tex.so)
+            // Deep test: load native C/C++ bridges (libfsni.so, libro3_tex.so, libxlua.so)
             try {
                 System.loadLibrary("fsni");
                 System.loadLibrary("ro3_tex");
-                e2eLog("native-libs-loaded", "fsni,ro3_tex");
+                System.loadLibrary("xlua");
+                e2eLog("native-libs-loaded", "fsni,ro3_tex,xlua");
             } catch (UnsatisfiedLinkError ule) {
                 Log.e(TAG, "[E2E] FAIL reason=native-lib-load-" + ule.getMessage());
                 finish();

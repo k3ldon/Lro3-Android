@@ -45,6 +45,7 @@ jobs:
           "$NDK_BIN/x86_64-linux-android29-clang" -O3 -fPIC -shared native/fsni/fsni.c -llog -o e2e-build/apk/lib/x86_64/libfsni.so
           "$NDK_BIN/x86_64-linux-android29-clang++" -O3 -fPIC -shared -static-libstdc++ -std=c++17 -Inative/tex -Inative/tex/etcpak \
             native/tex/ro3_tex.cpp native/tex/etcpak/*.cpp -lm -o e2e-build/apk/lib/x86_64/libro3_tex.so
+          bash xlua/build-xlua-linux.sh x86_64 e2e-build/apk/lib/x86_64
 
           cat << 'EOF' > e2e-build/AndroidManifest.xml
           <?xml version="1.0" encoding="utf-8"?>
