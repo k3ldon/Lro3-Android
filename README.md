@@ -1,220 +1,114 @@
-# Port Android nativo (experimental)
+# Lro3-Android — Port Nativo de Ragnarok Online 3 para Android (ARM64 IL2CPP)
 
-Objetivo: um APK ARM64 nativo do cliente RO3 que faça login no RO3Emu e permita o básico (andar, atacar, usar
-skills). Não precisa ficar perfeito: vídeo, voz e partes do áudio podem ficar desligados no começo.
+Port nativo para **Android (ARM64 / Vulkan & GLES3)** del cliente PC de **Ragnarok Online 3 (LagnaroK / Lro3)**, compilado con **Unity 2022.3.62f3 IL2CPP**, librerías nativas propias (`libxlua.so`, `libro3_tex.so`, `libfsni.so`) y cumplimiento **Google Play (`targetSdk 36`)**.
 
-Nada aqui inclui arquivos do jogo. O script monta o projeto Unity a partir do **seu** cliente PC (`Client\Ragnarok3`).
-As DLLs copiadas e o projeto gerado ficam fora do git (veja `.gitignore`).
+> **Estado actual (`v1.0.92` + `84a834c` — APK/AAB ARM64 completo en CI, multi-servidor + 2FA, transcodificación ETC2 y E2E en emulador):**
+> - **Build completo ARM64 IL2CPP en GitHub Actions** ([build-apk.yml](.github/workflows/build-apk.yml)): genera `.apk` (por defecto) o `.aab` (`release_build: true`, `58.46 MB` en `v1.0.92` con `libil2cpp.so` de `137 MB`, 144 DLLs del juego desde `k3ldon/Lro3-Android-Assets` + `XLuaScripts` + `TagManager.asset`) e incluye variante `gles_emulator` (`-ro3Gles`) para pruebas en emulador.
+> - **Selector multi-servidor + Login 2FA**: lista embebida en [Ro3Servers.json](unity-template/Assets/Shell/Resources/Ro3Servers.json) (**Lro3** `https://lagnarok.online`, **DawnRO3** `https://dawnro3.com`, **Chronicles RO** `http://89.117.75.68:5380`) + servidores personalizados (`custom-servers.json`), selector in-game ([ServerPickerOverlay.cs](hooks/ServerPickerOverlay.cs)), campo de contraseña visible para login multijugador y auto-envío de código 2FA al pulsar Enter/OK ([Auth.cs](hooks/Auth.cs)).
+> - **Librerías nativas ARM64 + x86_64**:
+>   - `libxlua.so` (`3.82 MB`): Lua 5.4.1 + xLua + `ro3_chunk.c` (decodificación de los chunks cifrados del cliente) + `pb` + `cmsgpack` (`-DANDROID_STL=c++_static`).
+>   - `libro3_tex.so` (`0.47 MB`): transcodificador nativo `etcpak` + `bcdec` + `crn_decomp` que convierte `DXT1/DXT5/BC7/Crunch` a **`ETC2_RGB` / `ETC2_RGBA8`** en runtime (`-static-libstdc++`), evitando OOM por descompresión `RGBA32`.
+>   - `libfsni.so` (`0.02 MB`): reimplementación POSIX en C del lector VFS `fsni`.
+> - **Rendimiento y cumplimiento Google Play**: `targetSdkVersion 36`, `foregroundServiceType="dataSync"` en `UpdateService`, sin permisos restringidos (`REQUEST_INSTALL_PACKAGES`, `MANAGE_EXTERNAL_STORAGE`, `QUERY_ALL_PACKAGES`), y `BootConfigPostProcessor` con afinidad `big.LITTLE` (`unitymain=big`, `gfxdeviceworker=big`, `jobworker=little`, `gc-max-time-slice=3`).
+> - **Pruebas automatizadas**: **`35/35`** unit tests (`tools/serverlist-tests`) y **`15/15`** aserciones en emulador Android KVM ([e2e-emulator.yml](.github/workflows/e2e-emulator.yml)).
+> - **Sin activos propietarios en el repositorio**: los datos del juego (`StreamingAssets` / VFS) se descargan en el dispositivo mediante el actualizador incremental o se transfieren desde tu cliente de PC.
 
-## Como funciona
+---
 
-O cliente PC é um build Unity **2022.3.62f3** com backend Mono. O código do jogo (≈150 DLLs .NET, ofuscadas
-com `Obf_*`) já tem caminhos de mobile (`Joystick`, `TouchPad`, `TouchControls`, `AndroidMediaPlayerAdapter`,
-canal `android_google`). O port:
+## Hitos del Proyecto
 
-1. cria um projeto Unity vazio da mesma versão;
-2. coloca as DLLs do jogo (já patcheadas pro seu servidor) como *precompiled plugins* em `Assets/Plugins/Game`;
-3. compila tudo com **IL2CPP ARM64** (o Mono no Android só roda ARMv7);
-4. troca as libs nativas de Windows (`ro3_Data\Plugins\x86_64`) por versões ARM64 ou stubs;
-5. resolve os assets (o VFS de 24 GB, AssetBundles Unity dentro do container `HPY`), que foram feitos pra Windows.
+| Hito | Descripción | Estado |
+|---|---|---|
+| **M0 — Toolchain** | Unity `2022.3.62f3` + Android SDK/NDK/JDK (`C:\Dev\` y GameCI Linux) | **Completado** |
+| **M1 — Build IL2CPP** | APK y AAB ARM64 completos (`libil2cpp.so` 137 MB, `libunity.so` 24 MB) | **Completado (`v1.0.92`)** |
+| **M2 — Libs nativas** | `libfsni.so`, `libxlua.so`, `libro3_tex.so` (`arm64-v8a` + `x86_64`) | **Completado** |
+| **M3 — Arranque y Lua** | `GameInit` + `TMP_Settings` + `XLuaScripts` + `TagManager` + fix `AD_WwiseManager` + limpieza de `EventSystem` duplicado | **Completado** |
+| **M4 — Assets y Shaders** | Retargeting de bundles `RO3V` (`m_TargetPlatform 19 → 13`), transcodificación `BCn → ETC2` y shaders de mundo | **Completado** |
+| **M5 — Multi-servidor y 2FA** | `Ro3Servers.json`, `ServerEndpoints.cs`, `ServerPickerOverlay.cs`, `Auth.cs` con contraseña visible y 2FA | **Completado** |
+| **M6 — CI/CD y E2E** | `build-apk.yml` + `e2e-emulator.yml` (`15/15`) + Google Play `targetSdk 36` + `start-emulator.ps1` | **Completado** |
 
-## Marcos
+---
 
-| # | Marco | Pronto quando | Status |
-|---|-------|---------------|--------|
-| M0 | Ferramentas | Unity 2022.3.62f3 + Android Build Support (SDK/NDK/JDK) instalados | **ok** (local `C:\Dev\` + GameCI Linux) |
-| M1 | Casca IL2CPP | `build-apk.ps1` / CI gera APK/AAB ARM64 completo | **ok** (Release `v1.0.92`: `libil2cpp.so` 137 MB, `libunity.so` 24 MB) |
-| M2 | Libs nativas | `libfsni.so`, `libxlua.so`, `libro3_tex.so` ARM64 + x86_64; resto em stubs | **ok** (`libxlua.so` + `libro3_tex.so` `-static-libstdc++` validados em emulador) |
-| M3 | Boot do jogo | `Ro3Startup` roda e carrega o prefab do launcher do VFS | **ok** (GameMain, managers, Lua `Launch`, `boot.config` big.LITTLE) |
-| M4 | Assets | AssetBundles carregam no Android; shaders traduzidos + transcodificação ETC2 | **ok** (`libro3_tex.so` DXT/BC7→ETC2 + 15 world shaders + TMP) |
-| M5 | Login & Multi-servidor | Login + 2FA + selector de servidores (`Ro3Servers.json`) | **ok** (`Auth.cs`, `Servers.cs`, `ServerPickerOverlay.cs`, 35 unit tests) |
-| M6 | CI/CD & E2E | Build completo automático + testes E2E no emulador Android | **ok** (`build-apk.yml` + `e2e-emulator.yml` 15/15 verde + Google Play targetSdk 36) |
+## Arquitectura del Port
 
-## Bloqueios resolvidos e notas atuais
+### 1. Parches CIL (`tools/AndroidPatch.cs`)
+- **Rutas y almacenamiento**: redirige `Application.streamingAssetsPath` hacia almacenamiento externo escribible y `Application.dataPath` de `Ro3Emu.ClientHooks` hacia `Paths.ClientHooksDataPath()`.
+- **Bundles VFS (`hooks/Bundles.cs`)**: intercepta `AssetBundle.LoadFromFile*`, desempaqueta `RO3V`, cambia `m_TargetPlatform` de `19` (`StandaloneWindows64`) a `13` (`Android`) y transcodifica texturas `DXT/BC7/Crunch` a `ETC2` vía `libro3_tex.so`.
+- **Enrutamiento Multi-servidor y Red**: parchea `HttpNetworkManager`, `Phonest.Common.Utils.GenEncryptKeyFromToken`, `MetaSDKUtil`, `GMTManager`, `Obf_dI`, `HappyEngineClient`, `GateConnector`, `GameClient`, `KcpClient` y stubbea `SocketExt.SetKeepAlive`. Desactiva `UiTweaks.HidePassword` y `LoginGmBox.Tick` para permitir login multijugador con contraseña real.
+- **Compatibilidad Android**: fuerza `ColliderBaker` en modo `CPU`, adapta `GPUDrivenTerrainSetterController.SetAtlas` y lightmaps `TerrainLightmapVTLoader`, stubbea llamadas HybridCLR DHE (las DLLs entran AOT en `libil2cpp.so`), y stubbea `AkInitializer.OnEnable` liberando callbacks pendientes de `AD_WwiseManager` para evitar bloqueos sin sonido.
 
-- **CI (`build-apk.yml`) 100% funcional (desbloqueado em 27–29 Dez 2026).**
-  - Executa 35 testes unitários (`Ro3Android.ServerList.Tests`), compila `libfsni.so`, `libxlua.so` (`xlua/build-xlua-linux.sh`) e `libro3_tex.so` (`arm64-v8a` + `x86_64`), baixa as 144 DLLs parcheadas do repo privado `k3ldon/Lro3-Android-Assets` (`v1-assemblies` via `ASSETS_REPO_TOKEN`), aplica `-ro3Release` / `boot.config` big.LITTLE, valida Google Play Compliance (`targetSdk 36`, sem permissões restritas) e publica APK/AAB em GitHub Releases (`v1.0.92`).
-  - **E2E automatizado (`e2e-emulator.yml`)**: compila `LauncherActivity.java` + libs nativas `x86_64`, sobe emulador Android 10 (API 29) com KVM em ~2 min e valida 15 asserções `[E2E]` (UI, idiomas ES/EN/PT, selector de servidores, persistência `custom-servers.json`, SHA-256, carga de `libfsni.so` / `libro3_tex.so` / `libxlua.so` e `ALL-PASS`).
-- **Texturas BC/DXT/BC7.** Resolvido com `native/tex/ro3_tex.cpp` (`etcpak` + `bcdec` + `crn_decomp`) + `hooks/Textures.cs`: transcodifica em runtime para `ETC2_RGB`/`ETC2_RGBA8` (evitando OOM por descompressão RGBA32).
+### 2. Shell, Launcher y Auto-Updater
+- **`GameInit.cs`**: inicializa `TMP_Settings` y fuente de respaldo antes de instalar `ServerPickerOverlay`, habilita `UIAnimationSettings` y elimina el `EventSystem` bootstrap duplicado al cargar la escena del juego.
+- **`UpdateScreen.cs` + `UpdateService.java`**: descarga incremental por chunks FastCDC/Zstandard con verificación SHA-256 archivo por archivo y servicio en primer plano `dataSync` para mantener descargas con pantalla apagada.
 
-- **Shaders (o maior).** O build PC só tem shaders D3D11 (DXBC), e o celular precisa de Vulkan ou GLES3.
-  - Mapeado (`BundleTool scan`): o VFS tem 627 bundles Unity (224 MB). Os outros ~22.600 arquivos são formato
-    próprio da HappyEngine (`HPY`, `RO.V`). **Todos os 453 shaders estão num bundle só**, `b2/b27aef35c2b67c45.bundle`,
-    junto com 4 `ShaderVariantCollection`.
-  - Por grupo: `Hidden` 121, URP 33, Spine 27, UI 21, HappyEngine 21, Unlit 15, TextMeshPro 13, Legacy 13,
-    Particles 10, Skybox 7, Shader Graphs 7, Mobile 6, Custom 6.
-  - Plano: recompilar no projeto Unity os que têm fonte pública (URP 14, built-in 2022.3, TMP, spine-unity) e
-    descompilar de DXBC pra HLSL os do jogo (~35–60). Depois, gerar um bundle Android que substitua o
-    `b27aef35c2b67c45.bundle` com os mesmos path IDs, pra que os materiais dos outros bundles continuem achando os shaders.
-  - A GPU do teste (Xclipse 940) suporta DXT5/BC3 mas não BC7; ASTC sim.
-- **Texturas BC/DXT.** A maioria das GPUs Android não suporta. A Unity descompacta na CPU (pesado em RAM).
-  Uma solução definitiva seria recomprimir pra ASTC.
-- **Plataforma dos bundles.** O Android recusa bundles `StandaloneWindows64` ("File's Build target is: 19").
-  - Além dos 627 bundles soltos, os 4.823 packs `RO3V` da raiz do VFS (11,9 GB) guardam bundles Unity concatenados,
-    carregados com `AssetBundle.LoadFromFile(pack, 0, offset)`.
-  - Por isso a correção é em runtime: o `AndroidPatch` manda toda `AssetBundle.LoadFromFile[Async]` do jogo pro
-    `hooks\Bundles.cs`. Ele lê o bundle no arquivo e offset pedidos, e se o alvo não for Android, descompacta (LZ4),
-    troca o `m_TargetPlatform` pra 13 e carrega da memória. Bundle que já é Android segue o caminho normal.
-  - `tools\BundleTool.cs retarget` ainda gera `build\vfs-android` (os soltos já convertidos, que o `push-data.ps1`
-    manda por cima), o que evita o custo em runtime nesses 627.
-- **HybridCLR.** `HybridCLRLoadAssemblyWork` chama `LoadOriginalDifferentialHybridAssembly` (DHE), uma *internal call*
-  do libil2cpp do HybridCLR. Resolvido: o `AndroidPatch` troca as 2 internal calls por "retorna OK", já que as DLLs
-  originais entram compiladas em AOT.
+---
 
-## O que o `setup-project.ps1` faz com as DLLs (além do patch do RO3Emu)
+## Estructura del Repositorio
 
-- **Plugins só pra Android.** Carregadas no próprio editor, as DLLs do jogo derrubam a Unity
-  (`MonoManager ReloadAssembly`). Por isso o editor não vê os tipos do jogo, e o código do shell usa reflection.
-- **Inicializadores.** A Unity registra sozinha, no build, os `[RuntimeInitializeOnLoadMethod]` das DLLs do jogo.
-  O `AndroidPatch` tira o atributo dos que não podem rodar no Android: a trava do launcher (`RecoveryLaunchGate`,
-  o "exit 70"), os SDKs `HL.Windows` e o autopilot de testes `DeNA.Anjin`.
-- **Boot.** O `level0` do PC só tem um `Startup` (com `Ro3Startup`), Camera, Canvas e EventSystem. O `GameInit` cria o
-  EventSystem e o `Startup`, e o `Ro3Startup` carrega o `startup_bundle` do VFS e instancia o `Launcher.prefab`.
-- **`AndroidPatch.cs`.**
-  - `Application.streamingAssetsPath` vira `Ro3Android.Hooks.Paths.StreamingAssets()` (39 chamadas em 9 DLLs),
-    apontando pro armazenamento externo.
-  - Código inalcançável vira `nop`. A reconstrução deixou um `ret` com a pilha vazia depois de um `br` em
-    `VersionNoticeUtil.GetResAsync`: o Mono ignora, o IL2CPP falha com "Stack empty".
-  - Os stubs do HybridCLR acima.
-- O cliente reconstruído já traz um `RecoveryAndroidRuntimeBootstrap` (não usado: falta o
-  `Recovery/recovery-bootstrap.json`).
-- **Hooks do RO3Emu.** O `Ro3Emu.ClientHooks.dll` usa `winmm`, `user32` e `kernel32`, que não existem no Android.
-  A voz fica desligada.
-
-## Libs nativas (`ro3_Data\Plugins\x86_64`) → Android
-
-| Lib | Usada por | Plano |
-|-----|-----------|-------|
-| `fsni` (21 funções: open/read/seek/mmap…) | `Happyengine.Base.Runtime` (VFS) | reimplementar em C (pequeno) |
-| `xlua` | 132 P/Invokes, Lua do jogo | **feito**: `xlua\build-xlua.ps1` (xLua + Lua 5.4.1 + pb, lpeg, rapidjson, luasocket, cmsgpack); o `luaL_loadbufferx` desofusca os chunks do cliente (`ro3_chunk.c`, porte do `LuaChunkDecoder.cs`) |
-| `ikcp` | `Phonest.Platform` (rede) | KCP modificado (`rdc_*`, `recv_ex`); o RO3Emu não usa KCP, então não é chamado |
-| `RecastDll`, `cjson`, `ktx` | outras libs nativas | nenhum P/Invoke gerenciado; só se algo pedir |
-| `sqlite3` | `HL`, `Mono.Data.Sqlite` | compilar (open source) se for chamado |
-| `Cysharp.Net.Http.YetAnotherHttpHandler.Native` | HTTP | tem build Android oficial |
-| `AkUnitySoundEngine` (1333 P/Invokes) | Wwise | stub no começo (jogo mudo); depois o SDK Android da mesma versão |
-| `AVProVideo`, `libvlc` | vídeos | stub |
-| `gmesdk`, `ImSDK` | voz e chat Tencent | stub |
-| `CrashSight64`, `httpdnsplugin`, `NetworkDiagnosis`, `windowsplugin` | telemetria e info do aparelho | stub |
-| `lib_burst_generated` | Burst | não precisa: sem Burst o código roda gerenciado |
-
-## Instalação (SSD, `C:\Dev`)
-
-O projeto e as ferramentas ficam no SSD desde 22/10/2026 (o HD de 1 TB com D: e E: está com falha prevista pela SMART);
-só a VFS do jogo continua no D:, por junction (o build não a lê, ela já está no celular).
-
-- Editor: `C:\Dev\Unity\Editors\2022.3.62f3` (copiado com o SDK, o NDK e o JDK do Android, que ficam dentro da pasta do
-  editor). Todos os scripts usam esse caminho por padrão; outro lugar → `-Unity`. No Unity Hub, *Installs* → *Locate*
-  aponta pra ele se quiser abrir o editor pelo Hub.
-- `build-apk.ps1` aponta os caches do Gradle e do Package Manager pra `C:\Dev\Unity\cache`. Pra valer também quando
-  você abrir o editor na mão: `setx GRADLE_USER_HOME C:\Dev\Unity\cache\gradle` e `setx UPM_CACHE_ROOT C:\Dev\Unity\cache\upm`.
-
-## Uso
-
-```powershell
-# 0) uma vez: libxlua.so (clona os fontes em android\build\third_party)
-.\android\xlua\build-xlua.ps1
-
-# 1) montar/atualizar o projeto Unity (patcheia as DLLs pro servidor que o celular alcança)
-.\android\setup-project.ps1 -Server http://192.168.0.10:5380
-
-# 2) gerar o APK (Unity em batchmode)
-.\android\build-apk.ps1
+```text
+Lro3-Android/
+├── .github/workflows/
+│   ├── build-apk.yml                 # CI: Unit Tests -> Libs nativas -> GameCI Unity APK/AAB -> Google Play checks
+│   └── e2e-emulator.yml              # E2E automatizado en emulador Android API 29 KVM (15/15 aserciones)
+├── hooks/                            # Ro3Android.Hooks.dll (Auth, Bundles, Logs, OverlayUi, Paths,
+│   │                                 #   ServerEndpoints, ServerPickerOverlay, Servers, Textures)
+├── native/
+│   ├── fsni/                         # libfsni.so (POSIX VFS)
+│   └── tex/                          # libro3_tex.so (etcpak + bcdec + crn_decomp -> ETC2)
+├── xlua/                             # build-xlua-linux.sh / build-xlua.ps1 + ro3_chunk.c (libxlua.so)
+├── tools/
+│   ├── AndroidPatch.cs               # Parches Mono.Cecil de DLLs del cliente PC
+│   ├── package-game-assemblies.ps1   # Empaqueta DLLs parcheadas + XLuaScripts para CI
+│   ├── start-emulator.ps1            # Arranca emulador local preservando los 22 GB del VFS en reinstalaciones debug
+│   └── serverlist-tests/             # Suite xUnit (35 tests)
+├── CONTEXT_MEMORY.md                 # Memoria de contexto técnica del port Android
+└── unity-template/
+    ├── Assets/Editor/BuildAndroid.cs # Build CLI (-ro3Release, -ro3Gles) + BootConfigPostProcessor (big.LITTLE)
+    ├── Assets/Plugins/Android/       # Libs nativas y Ro3Updater.androidlib (UpdateService + Manifest targetSdk 36)
+    ├── Assets/Shell/                 # GameInit, ShaderFixer, Updater/, Resources/Ro3Servers.json
+    └── ProjectSettings/TagManager.asset
 ```
 
-`-Server` precisa ser um endereço que o **celular** alcance: o IP do PC na rede local (servidor em modo `host`) ou
-a VPS. `127.0.0.1` no celular é o próprio celular.
+---
 
-`-VerboseLogs` liga o `GS_Debug.ShowLog` do jogo (os logs de debug do C# e do Lua no logcat). Só para diagnosticar:
-com ele o jogo loga cada mensagem de rede e cada passo do Lua com traceback, o que custa frames em combate.
+## Uso y Pruebas Locales
 
-## Teste no celular
-
-1. Ative a **Depuração USB** no celular (Opções do desenvolvedor) e conecte no PC.
-2. `.\android\build-apk.ps1 -Install`, abra o app uma vez (cria a pasta dele) e feche.
-3. `.\android\push-data.ps1` copia o `StreamingAssets` (24 GB, demora) pra
-   `/sdcard/Android/data/com.ro3emu.client/files/StreamingAssets`. Use `-SmallOnly` pra testar o boot sem o VFS.
-4. Suba o servidor escutando na rede, com o host que o celular alcança (e libere as portas no Firewall do Windows):
-   `--Ro3Emu:PublicHost=192.168.1.100` no lugar do `127.0.0.1` do `RODAR_LOCAL.cmd`.
-5. Logs: `adb logcat -s Unity fsni` (tudo do port tem o prefixo `[Ro3Android]`).
-6. Janela desenhada errado (vazia, sobreposta, sem clique): com ela aberta,
-   `adb shell touch /sdcard/Android/data/com.ro3emu.client/files/ui-dump`; em até 2 s o log ganha uma linha
-   `[Ro3Android] ui graphic` por elemento da UI (caminho, tamanho, alpha, toque, shader, material, textura).
-
-## Teste no emulador do PC (sem celular)
-
-O emulador oficial do Android (só as ferramentas do SDK, sem o Android Studio) fica em `E:\Android`: `sdk` (emulador,
-platform-tools e a imagem Android 14 x86_64 "Google APIs", que roda o APK ARM64 por tradução) e `avd\ro3` (2340x1080,
-8 GB de RAM, 64 GB de disco). Precisa da "Plataforma do Hipervisor do Windows" ativada.
-
-- **Gráficos**: o Vulkan acelerado do emulador trava numa AMD e o Unity recusa o Vulkan por software, então o APK de
-  teste leva GLES3 (`build-apk.ps1 -Gles`; o dos jogadores continua só Vulkan) e o emulador sobe com GLES na GPU do PC:
-  `emulator -avd ro3 -gpu host -feature -Vulkan -dns-server 1.1.1.1,8.8.8.8`. O DNS público é necessário: com o padrão
-  do emulador, o host inexistente dos avisos do jogo leva ~23 s para falhar e a abertura parece travada.
-- **Servidor local**: `RODAR_LOCAL.cmd semcliente` e, no emulador, `adb reverse tcp:5380 tcp:5380` (idem 20000 e 33100):
-  o `127.0.0.1` do Android vira o do PC. APK: `setup-project.ps1 -Server http://127.0.0.1:5380` (sem `-PatchRepo`) e
-  `build-apk.ps1 -Gles`. Antes do próximo APK de produção, rode o `setup-project.ps1` com os argumentos de produção.
-- **Dados**: copie o `StreamingAssets` do cliente de PC com `adb root` (o Android 14 bloqueia o adb em `Android/data`),
-  uma pasta por `adb push` e sem `--sync`; apague `VFS/Videos`, copie `build\vfs-android` por cima e passe os arquivos
-  para o usuário do app (`chown -R` em `/data/media/0/Android/data/com.ro3emu.client/files/StreamingAssets`). O
-  atualizador dentro do emulador é inviável: a descompactação por tradução ARM dá ~0,4 MB/s.
-- **Idioma**: com o Android em inglês o jogo abre em inglês; o emulador fica em pt-BR (`setprop persist.sys.locale pt-BR`).
-- **Conta de teste local**: `emuteste`, com a senha padrão do `flow-login.ps1`; personagem "Emuteste". O servidor local
-  cria a conta no primeiro login (`AllowInGameRegistration`).
-- A abertura até o login leva uns 3 minutos e o jogo roda a ~8 FPS: serve para testar telas, não desempenho.
-
-## Atualização automática (auto patcher)
-
-O APK (~100 MB) não leva os dados do jogo. Na primeira abertura, a tela de atualização (`updater\UpdateScreen.cs`) baixa
-o `StreamingAssets` (~11,4 GB comprimidos; 20 GB no aparelho, sem os vídeos) do mesmo repositório de patches do PC
-(`patch-server\repo`, no R2 em produção). Depois, a cada abertura, ela só lê o canal (1 KB) e baixa o que mudou.
-
-- **Formato**: o mesmo do launcher de PC (`src\Ro3Emu.Patcher`): canal → manifesto → chunks FastCDC/zstd por SHA-256.
-  O canal Android reaproveita os chunks do `ro3_Data/StreamingAssets` da versão de PC (nada é reenviado ao R2), soma o
-  `build\vfs-android` (bundles já convertidos) e deixa de fora `VFS/Videos` (não há player de vídeo no Android).
-- **Instalação arquivo por arquivo** (`updater\Installer.cs`): cada arquivo é montado em `.ro3patch/staging`, conferido
-  pelo SHA-256 e só então posto no lugar. Se o download cair ou o Android matar o app, o que já terminou fica, e a
-  próxima abertura continua de onde parou. O jogo só abre quando o estado (`.ro3patch/state.json`) diz "completo".
-  Chunks que já estão no aparelho (outras partes de um arquivo alterado) são copiados em vez de baixados.
-- **Celular**: confere o espaço livre antes de começar; pede confirmação antes de downloads grandes ou em dados móveis;
-  um serviço em primeiro plano (`unity-template\Assets\Plugins\Android\UpdateService.java`) mantém o download rodando
-  com a tela bloqueada, com o progresso na notificação; mostra velocidade e tempo restante; botão "Verificar todos os
-  arquivos" (reparo, que também apaga arquivos que nenhuma versão tem).
-- **Versão do app**: o canal diz qual APK o conteúdo precisa (`apk.minVersion`). Código C# novo (DLLs, hooks, shaders)
-  só chega por APK novo, já que o IL2CPP o compila dentro do `libil2cpp.so`. Lua, mapas e assets chegam pelo patcher.
-  APK mais velho que o mínimo: a tela pede pra baixar o novo (link do canal). Mais velho que o último: só avisa.
-- **Assinatura**: o canal é assinado (RSA-3072) com `android-signing-key.pem` (raiz do repositório, fora do git: **faça
-  backup**; sem ela, só um APK novo com outra chave). O APK leva a metade pública e recusa canal adulterado.
-- **Chave do APK**: todo APK publicado é assinado com `android-release.keystore` (senha em
-  `android-release.keystore.pass`; os dois na raiz, fora do git, criados uma vez por `new-keystore.ps1`). O Android só
-  aceita atualizar um app assinado pela mesma chave: sem ela, cada jogador teria que desinstalar e baixar os 20 GB de
-  novo. **Faça backup dos dois arquivos junto com o `android-signing-key.pem`.**
-- Sem `-PatchRepo` no `setup-project.ps1`, a tela não aparece e o app usa o que o `push-data.ps1` copiou.
-
+### 1. Compilar hooks y ejecutar pruebas unitarias
 ```powershell
-# teste na rede local: o celular baixa do PC (chunks que faltam aqui vêm da produção, só leitura, e ficam guardados)
-.\android\publish-android.ps1                                   # canal android-test, a partir do cliente -local
-.\android\serve-repo.ps1                                        # http://<IP do PC>:8790/ (libere a porta 8790 no Firewall)
-.\android\setup-project.ps1 -Server http://<IP>:5380 -PatchRepo http://<IP>:8790/ -PatchChannel android-test
-.\android\build-apk.ps1 -Version 1.0.0 -Install
-
-# produção (app novo: suba a versão a cada APK publicado; a 1.0.1 é a primeira com a chave definitiva)
-.\android\setup-project.ps1 -Server http://45.130.137.89:5380 -PatchRepo https://patch.herosaga.com.br/
-.\android\build-apk.ps1 -Release -Version 1.0.2                 # assinado com android-release.keystore
-.\android\publish-android.ps1 -Channel android-live -Apk -ApkVersion 1.0.2 [-ApkMin 1.0.2]
-.\ENVIAR_ATUALIZACAO.cmd --simular                              # ensaio: o que sobe (precisa do r2-credentials.txt)
-.\ENVIAR_ATUALIZACAO.cmd                                        # sobe chunks novos, manifesto, APK e, por último, os canais
+dotnet build hooks/Ro3Android.Hooks.csproj --no-incremental
+dotnet test tools/serverlist-tests/Ro3Android.ServerList.Tests.csproj
 ```
 
-- Os jogadores baixam o app em `https://patch.herosaga.com.br/apk/<versão>/HeroSaga.apk` (o canal aponta pro último).
-  `-ApkMin` obriga quem tem um APK mais velho a instalar o novo antes de jogar; sem ele, o app só avisa.
-- Conteúdo novo (um mapa, Lua): publique o cliente de PC como sempre e rode `publish-android.ps1 -Channel android-live`
-  e o `ENVIAR_ATUALIZACAO.cmd`, sem APK novo. Na próxima abertura, cada celular baixa só o que mudou.
-- Código novo (uma DLL de `ro3_Data/Managed`, como o `Ro3Emu.ClientHooks.dll` do zoom da 1.1.2) só chega por APK novo.
-  O canal guarda de qual versão de PC veio o código do APK (`apk.pcVersion`); se a versão de PC mudou alguma DLL desde
-  então, o `publish-android.ps1` sem `-Apk` recusa e lista as DLLs. Gere o APK e publique com `-Apk -ApkVersion`
-  (`-AllowOldApk` publica só os dados mesmo assim). Mudanças só do servidor (dungeons, chat, habilidades) valem no
-  Android na hora, sem publicar nada.
-- O `ENVIAR_ATUALIZACAO.cmd` reenvia todos os canais: confira que o `channels/live.json` local é o mesmo da CDN antes,
-  ou os jogadores de PC voltam pra versão que estiver no arquivo local. Arquivos de teste na pasta
-do app (`/sdcard/Android/data/com.ro3emu.client/files/`): `patch-repo` e `patch-channel` trocam o repositório e o canal;
-`patch-verify` força a verificação completa na próxima abertura.
+### 2. Empaquetar ensamblados del cliente PC (para `Lro3-Android-Assets`)
+```powershell
+pwsh tools/package-game-assemblies.ps1
+```
+
+### 3. Probar en emulador local (preservando VFS de 22 GB)
+```powershell
+# Genera un APK GLES3 desde GitHub Actions (workflow_dispatch con gles_emulator=true) o local, y ejecuta:
+pwsh tools/start-emulator.ps1
+```
+El script `start-emulator.ps1` instala el APK debug sin borrar `/sdcard/Android/data/com.ro3emu.client/files/StreamingAssets`, evitando re-copiar los 22 GB del VFS en cada iteración.
+
+### 4. Instalación en dispositivo físico
+1. Descarga el APK desde [GitHub Releases](https://github.com/k3ldon/Lro3-Android/releases).
+2. Instálalo en tu dispositivo Android ARM64 (`adb install -r ...` o instalación directa).
+3. Al abrir la app, elige tu servidor (**Lro3** por defecto) y deja que el actualizador descargue los datos o copia `StreamingAssets` desde tu cliente PC a `/sdcard/Android/data/com.ro3emu.client/files/StreamingAssets`.
+
+---
+
+## Próximos Pasos
+
+1. Validación completa en dispositivo Android físico (login 2FA → selección de personaje → Prontera).
+2. Integrar `libAkUnitySoundEngine.so` oficial de Android para audio Wwise nativo y portar los subtítulos `.srt` EN/ES desde `Lro3`.
+3. Refrescar `v1-assemblies` en `k3ldon/Lro3-Android-Assets` con cada actualización mayor de DLLs del cliente PC (`official-140105`).
+
+---
+
+## Ecosistema Lro3
+
+- 📦 **Servidor Autoritativo**: [k3ldon/Lro3](https://github.com/k3ldon/Lro3) (`official-140105`)
+- 💻 **Cliente PC y Launcher**: [k3ldon/Lro3-Cliente](https://github.com/k3ldon/Lro3-Cliente) (`RO3Launcher.exe` v1.2.30)
+- 📱 **Cliente iOS (ARM64 / Metal)**: [k3ldon/Lro3-iOS](https://github.com/k3ldon/Lro3-iOS) (`v1.0.94`, 100% VFS World Shaders + Wwise nativo)
+- 📊 **Panel de Control**: [cp.lagnarok.online](https://cp.lagnarok.online)
